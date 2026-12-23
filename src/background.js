@@ -168,7 +168,7 @@ async function broadcastToTabs(message) {
   try {
     const tabs = await chrome.tabs.query({});
     for (const tab of tabs) {
-      if (tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
+      if (typeof tab.id === 'number' && tab.id > 0) {
         chrome.tabs.sendMessage(tab.id, message).catch(() => {});
       }
     }
@@ -177,41 +177,81 @@ async function broadcastToTabs(message) {
   }
 }
 
+let contextMenuSetupChain = Promise.resolve();
 function setupContextMenu(targetCurrency = 'USD') {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'currencylens-convert-selection',
-      title: `CurrencyLens: Convert "%s" to ${targetCurrency}`,
-      contexts: ['selection']
-    });
-  });
+  contextMenuSetupChain = contextMenuSetupChain
+    .then(
+      () =>
+        new Promise((resolve) => {
+          chrome.contextMenus.removeAll(() => {
+            void chrome.runtime.lastError;
+            chrome.contextMenus.create(
+              {
+                id: 'currencylens-convert-selection',
+                title: `CurrencyLens: Convert "%s" to ${targetCurrency}`,
+                contexts: ['selection']
+              },
+              () => {
+                void chrome.runtime.lastError;
+                resolve();
+              }
+            );
+          });
+        })
+    )
+    .catch(() => {});
+}
+
+async function safeSetTabBadge(tabId, text) {
+  if (typeof tabId !== 'number' || tabId <= 0) return;
+  try {
+    if (text) {
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#0f766e' });
+      if (typeof chrome.action.setBadgeTextColor === 'function') {
+        await chrome.action.setBadgeTextColor({ tabId, color: '#ffffff' });
+      }
+    }
+    await chrome.action.setBadgeText({ tabId, text });
+  } catch (_) {
+    // Tab may have closed, navigated, or been discarded while async badge update was in flight
+  }
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const settings = await ensureDefaults();
-  setupContextMenu(settings.targetCurrency);
-  chrome.alarms.create(ALARM_NAME, { periodInMinutes: REFRESH_INTERVAL_MINUTES });
-  await fetchLiveExchangeRates(true);
-});
-
-chrome.runtime.onStartup.addListener(async () => {
-  const settings = await ensureDefaults();
-  setupContextMenu(settings.targetCurrency);
-  await fetchLiveExchangeRates(false);
-});
-
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ALARM_NAME) {
+  try {
+    const settings = await ensureDefaults();
+    setupContextMenu(settings.targetCurrency);
+    chrome.alarms.create(ALARM_NAME, { periodInMinutes: REFRESH_INTERVAL_MINUTES });
     await fetchLiveExchangeRates(true);
+  } catch (_) {
+    // Ignore transient startup errors
   }
 });
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'currencylens-convert-selection' && tab && tab.id) {
-    chrome.tabs.sendMessage(tab.id, {
-      type: 'CONVERT_SELECTION_TOAST',
-      selectionText: info.selectionText || ''
-    }).catch(() => {});
+chrome.runtime.onStartup.addListener(async () => {
+  try {
+    const settings = await ensureDefaults();
+    setupContextMenu(settings.targetCurrency);
+    await fetchLiveExchangeRates(false);
+  } catch (_) {
+    // Ignore transient startup errors
+  }
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm && alarm.name === ALARM_NAME) {
+    await fetchLiveExchangeRates(true).catch(() => {});
+  }
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'currencylens-convert-selection' && tab && typeof tab.id === 'number' && tab.id > 0) {
+    chrome.tabs
+      .sendMessage(tab.id, {
+        type: 'CONVERT_SELECTION_TOAST',
+        selectionText: info.selectionText || ''
+      })
+      .catch(() => {});
   }
 });
 
@@ -220,60 +260,76 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_STATE') {
     (async () => {
-      const settings = await ensureDefaults();
-      const rateData = await fetchLiveExchangeRates(false);
-      sendResponse({ settings, rateData });
+      try {
+        const settings = await ensureDefaults();
+        const rateData = await fetchLiveExchangeRates(false);
+        sendResponse({ settings, rateData });
+      } catch (_) {
+        sendResponse({ settings: DEFAULT_SETTINGS, rateData: { base: 'USD', rates: FALLBACK_RATES } });
+      }
     })();
     return true;
   }
 
   if (message.type === 'REFRESH_RATE') {
     (async () => {
-      const rateData = await fetchLiveExchangeRates(true);
-      sendResponse({ rateData });
+      try {
+        const rateData = await fetchLiveExchangeRates(true);
+        sendResponse({ rateData });
+      } catch (_) {
+        sendResponse({ rateData: null });
+      }
     })();
     return true;
   }
 
   if (message.type === 'UPDATE_SETTINGS') {
     (async () => {
-      const current = await ensureDefaults();
-      const prevTarget = current.targetCurrency;
-      const settings = { ...current, ...(message.settings || {}) };
-      await chrome.storage.local.set({ settings });
-      if (settings.targetCurrency && settings.targetCurrency !== prevTarget) {
-        setupContextMenu(settings.targetCurrency);
-      }
-      await broadcastToTabs({ type: 'SETTINGS_UPDATED', settings });
-      if (!settings.enabled || !settings.showBadgeCount) {
-        const tabs = await chrome.tabs.query({});
-        for (const t of tabs) {
-          if (t.id) chrome.action.setBadgeText({ tabId: t.id, text: '' }).catch(() => {});
+      try {
+        const current = await ensureDefaults();
+        const prevTarget = current.targetCurrency;
+        const settings = { ...current, ...(message.settings || {}) };
+        await chrome.storage.local.set({ settings });
+        if (settings.targetCurrency && settings.targetCurrency !== prevTarget) {
+          setupContextMenu(settings.targetCurrency);
         }
+        await broadcastToTabs({ type: 'SETTINGS_UPDATED', settings });
+        if (!settings.enabled || !settings.showBadgeCount) {
+          const tabs = await chrome.tabs.query({});
+          for (const t of tabs) {
+            if (typeof t.id === 'number' && t.id > 0) {
+              await safeSetTabBadge(t.id, '');
+            }
+          }
+        }
+        sendResponse({ settings });
+      } catch (_) {
+        sendResponse({ settings: message.settings || DEFAULT_SETTINGS });
       }
-      sendResponse({ settings });
     })();
     return true;
   }
 
   if (message.type === 'REPORT_CONVERSION_COUNT') {
     (async () => {
-      const tabId = sender && sender.tab && sender.tab.id;
-      if (!tabId) {
+      try {
+        const tabId = sender && sender.tab && sender.tab.id;
+        if (typeof tabId !== 'number' || tabId <= 0) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const { settings } = await chrome.storage.local.get(['settings']);
+        const count = Number(message.count) || 0;
+        if (settings && settings.enabled && settings.showBadgeCount && count > 0) {
+          const text = count > 99 ? '99+' : String(count);
+          await safeSetTabBadge(tabId, text);
+        } else {
+          await safeSetTabBadge(tabId, '');
+        }
+        sendResponse({ ok: true });
+      } catch (_) {
         sendResponse({ ok: false });
-        return;
       }
-      const { settings } = await chrome.storage.local.get(['settings']);
-      const count = Number(message.count) || 0;
-      if (settings && settings.enabled && settings.showBadgeCount && count > 0) {
-        const text = count > 99 ? '99+' : String(count);
-        await chrome.action.setBadgeBackgroundColor({ tabId, color: '#0f766e' });
-        await chrome.action.setBadgeTextColor?.({ tabId, color: '#ffffff' });
-        await chrome.action.setBadgeText({ tabId, text });
-      } else {
-        await chrome.action.setBadgeText({ tabId, text: '' });
-      }
-      sendResponse({ ok: true });
     })();
     return true;
   }

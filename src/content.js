@@ -465,8 +465,18 @@
 
   function reportCount(explicitCount) {
     const count = typeof explicitCount === 'number' ? explicitCount : getActiveStats().count;
-    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: 'REPORT_CONVERSION_COUNT', count }).catch(() => {});
+    try {
+      if (
+        typeof chrome !== 'undefined' &&
+        chrome.runtime &&
+        chrome.runtime.id &&
+        chrome.runtime.sendMessage
+      ) {
+        chrome.runtime.sendMessage({ type: 'REPORT_CONVERSION_COUNT', count }).catch(() => {});
+      }
+    } catch (_) {
+      // Extension context invalidated after reload; stop observer cleanly
+      if (observer) observer.disconnect();
     }
   }
 

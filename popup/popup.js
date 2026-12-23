@@ -166,12 +166,16 @@
   async function saveSettings(partial) {
     settings = { ...settings, ...partial };
     renderUI();
-    const res = await chrome.runtime.sendMessage({
-      type: 'UPDATE_SETTINGS',
-      settings
-    });
-    if (res && res.settings) {
-      settings = res.settings;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'UPDATE_SETTINGS',
+        settings
+      });
+      if (res && res.settings) {
+        settings = res.settings;
+      }
+    } catch (_) {
+      // Ignore transient messaging errors
     }
     setTimeout(queryActiveTabStats, 120);
   }
@@ -179,7 +183,7 @@
   async function queryActiveTabStats() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab || !tab.url || !/^https?:\/\//i.test(tab.url)) {
+      if (!tab || !tab.url || !/^(?:https?|file):\/\//i.test(tab.url)) {
         activeHostname = '';
         pageDetectedCurrencies = [];
         els.pageStatsText.textContent = 'Open any webpage to convert prices';
@@ -188,7 +192,7 @@
       }
 
       const urlObj = new URL(tab.url);
-      activeHostname = urlObj.hostname;
+      activeHostname = urlObj.hostname || (urlObj.protocol === 'file:' ? 'local-file' : '');
 
       if (!settings.enabled) {
         els.pageStatsText.textContent = 'Conversion paused globally';
