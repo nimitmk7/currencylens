@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "CurrencyLens — Live Webpage Price Converter",
+  "short_name": "CurrencyLens",
+  "version": "1.0.0",
+  "description": "Automatically detects currency prices on webpages (v1: INR ₹, Rs., Lakh, Crore → USD) and shows converted values using live exchange rates.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://open.er-api.com/*",
+    "https://api.frankfurter.dev/*",
+    "https://cdn.jsdelivr.net/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "CurrencyLens — Live Price Converter",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": [
+        "src/priceParser.js",
+        "src/content.js"
+      ],
+      "css": [
+        "src/content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

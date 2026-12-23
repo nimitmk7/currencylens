@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CurrencyLens — Webpage Price Converter</title>
+  <meta name="description" content="Convert webpage prices across currencies using live exchange rates." />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup-shell">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">⇄</div>
+        <div>
+          <h1 class="brand-title">CurrencyLens</h1>
+          <p class="brand-subtitle" id="page-stats-text">Scanning active tab…</p>
+        </div>
+      </div>
+
+      <label class="switch" title="Enable or disable price conversion">
+        <input type="checkbox" id="toggle-enabled" checked aria-label="Enable CurrencyLens" />
+        <span class="switch-track"></span>
+      </label>
+    </header>
+
+    <!-- Live Rate Section -->
+    <section class="rate-panel" aria-labelledby="rate-heading">
+      <div class="rate-top">
+        <div>
+          <span class="eyebrow" id="rate-heading">Exchange Rate</span>
+          <div class="rate-figure" id="rate-primary">1 USD = ₹86.50</div>
+          <div class="rate-subfigure" id="rate-secondary">₹1,000 = $11.56</div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-refresh-rate" title="Fetch latest exchange rate">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          <span>Refresh</span>
+        </button>
+      </div>
+
+      <div class="rate-meta">
+        <span id="rate-source-label">Loading live rate…</span>
+        <button type="button" class="text-link" id="btn-toggle-custom">Custom rate</button>
+      </div>
+
+      <div class="custom-rate-drawer hidden" id="custom-rate-drawer">
+        <label class="custom-rate-row" for="input-custom-rate">
+          <input type="checkbox" id="toggle-custom-rate" />
+          <span>Override: 1 USD = ₹</span>
+          <input
+            type="number"
+            id="input-custom-rate"
+            min="1"
+            max="1000"
+            step="0.05"
+            value="86.50"
+          />
+        </label>
+      </div>
+    </section>
+
+    <!-- Display Mode Selector -->
+    <section class="control-group" aria-labelledby="mode-label">
+      <div class="section-label-row">
+        <span class="section-label" id="mode-label">Page Display Style</span>
+      </div>
+      <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+        <button type="button" class="seg-btn active" data-mode="badge" id="mode-badge" role="radio" aria-checked="true">
+          <span class="seg-title">Badge</span>
+          <span class="seg-preview">₹999 <em>$11.55</em></span>
+        </button>
+        <button type="button" class="seg-btn" data-mode="replace" id="mode-replace" role="radio" aria-checked="false">
+          <span class="seg-title">Replace</span>
+          <span class="seg-preview">$11.55</span>
+        </button>
+        <button type="button" class="seg-btn" data-mode="tooltip" id="mode-tooltip" role="radio" aria-checked="false">
+          <span class="seg-title">Hover</span>
+          <span class="seg-preview"><u>₹999</u></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Quick Bidirectional Converter -->
+    <section class="converter-group" aria-labelledby="calc-label">
+      <div class="section-label-row">
+        <span class="section-label" id="calc-label">Quick Converter</span>
+        <span class="hint-text">Supports Lakh &amp; Cr</span>
+      </div>
+      <div class="calc-grid">
+        <div class="calc-field">
+          <label for="calc-inr">INR (₹)</label>
+          <input
+            type="text"
+            id="calc-inr"
+            placeholder="e.g. 1,499 or 12.5 Lakh"
+            autocomplete="off"
+          />
+        </div>
+        <div class="calc-swap" aria-hidden="true">⇄</div>
+        <div class="calc-field">
+          <label for="calc-usd">USD ($)</label>
+          <input
+            type="text"
+            id="calc-usd"
+            placeholder="0.00"
+            autocomplete="off"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer Controls -->
+    <footer class="footer">
+      <button type="button" class="site-toggle-btn" id="btn-site-pause" disabled>
+        Pause on this site
+      </button>
+      <label class="badge-check">
+        <input type="checkbox" id="toggle-badge-count" checked />
+        <span>Toolbar count</span>
+      </label>
+    </footer>
+  </main>
+
+  <script src="../src/priceParser.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

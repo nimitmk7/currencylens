@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CurrencyLens Test Page — Sample Indian Prices</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f7f7f5;
+      color: #18181b;
+      max-width: 840px;
+      margin: 40px auto;
+      padding: 0 20px;
+      line-height: 1.6;
+    }
+    h1 { font-size: 26px; margin-bottom: 6px; letter-spacing: -0.02em; }
+    p.lead { color: #52525b; margin-top: 0; margin-bottom: 24px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e4e4e7;
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #71717a;
+    }
+    .title { font-weight: 600; font-size: 16px; margin: 6px 0 10px; }
+    .price { font-size: 20px; font-weight: 700; color: #18181b; }
+    .mrp { font-size: 13px; color: #71717a; margin-top: 4px; }
+    .a-price { font-size: 20px; font-weight: 700; }
+    .a-price-symbol, .a-price-fraction { font-size: 13px; vertical-align: super; }
+    .dynamic-bar {
+      margin-top: 24px;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid #e4e4e7;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    button {
+      background: #0f766e;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <h1>CurrencyLens Demo Storefront</h1>
+  <p class="lead">Open this page in Chrome with CurrencyLens enabled (remember to allow "Allow access to file URLs" in extension settings if opening via <code>file://</code>) to test every Indian Rupee format.</p>
+
+  <div class="grid" id="product-grid">
+    <div class="card">
+      <div class="tag">Standard Symbol</div>
+      <div class="title">Filter Coffee Starter Kit</div>
+      <div class="price">₹649</div>
+      <div class="mrp">MRP: ₹899 (Save ₹250)</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">Indian Comma Grouping</div>
+      <div class="title">14-inch Laptop Pro M4</div>
+      <div class="price">₹1,69,900.00</div>
+      <div class="mrp">EMI from Rs. 7,995/month</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">Split DOM (Amazon.in Style)</div>
+      <div class="title">Noise-Cancelling Headphones</div>
+      <div class="a-price">
+        <span class="a-price-symbol">₹</span><span class="a-price-whole">18,990</span><span class="a-price-fraction">00</span>
+      </div>
+      <div class="mrp">Delivery: ₹40</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">Rs. &amp; /- Format</div>
+      <div class="title">Jaipur Boutique Hotel (Per Night)</div>
+      <div class="price">Rs. 12,500/-</div>
+      <div class="mrp">Taxes: 2,250 INR</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">Lakh Multiplier</div>
+      <div class="title">Compact Electric SUV (Ex-Showroom)</div>
+      <div class="price">₹14.85 Lakh</div>
+      <div class="mrp">Top variant: ₹19.2L</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">Crore Multiplier</div>
+      <div class="title">3BHK Sea-Facing Apartment</div>
+      <div class="price">₹3.45 Cr</div>
+      <div class="mrp">Booking amount: INR 5 Lakh</div>
+    </div>
+  </div>
+
+  <div class="dynamic-bar">
+    <span>Test infinite-scroll / SPA dynamic DOM updates:</span>
+    <button type="button" id="add-dynamic">Load Dynamic Deal</button>
+  </div>
+
+  <script>
+    let counter = 1;
+    document.getElementById('add-dynamic').addEventListener('click', () => {
+      const amount = (Math.floor(Math.random() * 45) + 5) * 100 - 1;
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="tag">Dynamic AJAX Item #${counter++}</div>
+        <div class="title">Flash Sale Accessory</div>
+        <div class="price">₹${amount.toLocaleString('en-IN')}</div>
+        <div class="mrp">Was Rs. ${(amount + 400).toLocaleString('en-IN')}/-</div>
+      `;
+      document.getElementById('product-grid').appendChild(card);
+    });
+  </script>
+</body>
+</html>

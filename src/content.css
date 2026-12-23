@@ -1,0 +1,117 @@
+/**
+ * CurrencyLens Content Script Styles
+ * Scoped classes and IDs to avoid colliding with host websites.
+ */
+
+.rl-inr-wrap {
+  display: inline;
+  position: relative;
+}
+
+.rl-inr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.82em;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #0b5d56 !important;
+  background-color: #e6f6f4 !important;
+  border: 1px solid rgba(15, 118, 110, 0.24) !important;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: help;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  text-decoration: none !important;
+}
+
+.rl-inr-badge:hover {
+  background-color: #d1f0ec !important;
+  border-color: rgba(15, 118, 110, 0.45) !important;
+}
+
+.rl-inr-replaced {
+  color: inherit;
+  border-bottom: 1px dashed rgba(15, 118, 110, 0.55);
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+
+.rl-inr-tooltip-target {
+  border-bottom: 1px dotted rgba(15, 118, 110, 0.65);
+  cursor: help;
+}
+
+/* Floating hover tooltip & selection conversion toast */
+#rl-inr-floating-tooltip {
+  position: fixed;
+  z-index: 2147483646;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #111827;
+  color: #f9fafb;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.32), 0 4px 10px -4px rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  max-width: 280px;
+}
+
+#rl-inr-floating-tooltip.rl-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#rl-inr-floating-tooltip .rl-tt-primary {
+  font-weight: 600;
+  color: #5eead4;
+  font-size: 13px;
+}
+
+#rl-inr-floating-tooltip .rl-tt-secondary {
+  color: #d1d5db;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+#rl-inr-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 2147483647;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #111827;
+  color: #f9fafb;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(94, 234, 212, 0.3);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+#rl-inr-toast.rl-toast-show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#rl-inr-toast strong {
+  color: #5eead4;
+  font-weight: 700;
+}
