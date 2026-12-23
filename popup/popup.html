@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CurrencyLens — Webpage Price Converter</title>
-  <meta name="description" content="Convert webpage prices across currencies using live exchange rates." />
+  <meta name="description" content="Auto-detect webpage prices in any currency and convert them live into your chosen destination currency." />
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -25,43 +25,36 @@
       </label>
     </header>
 
-    <!-- Live Rate Section -->
-    <section class="rate-panel" aria-labelledby="rate-heading">
-      <div class="rate-top">
-        <div>
-          <span class="eyebrow" id="rate-heading">Exchange Rate</span>
-          <div class="rate-figure" id="rate-primary">1 USD = ₹86.50</div>
-          <div class="rate-subfigure" id="rate-secondary">₹1,000 = $11.56</div>
+    <!-- Destination Currency & Auto-Detect Card -->
+    <section class="currency-panel" aria-labelledby="dest-label">
+      <div class="currency-route-row">
+        <div class="source-pill" title="CurrencyLens automatically detects ₹, €, £, ¥, $, CA$, A$, and 30+ currencies on webpages">
+          <span class="eyebrow">Source</span>
+          <span class="auto-badge" id="detected-source-badge">Auto-detect</span>
         </div>
-        <button type="button" class="icon-btn" id="btn-refresh-rate" title="Fetch latest exchange rate">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+        <div class="route-arrow" aria-hidden="true">→</div>
+
+        <div class="dest-picker">
+          <label class="eyebrow" id="dest-label" for="select-target-currency">Convert To</label>
+          <select id="select-target-currency" class="currency-select" aria-label="Destination currency"></select>
+        </div>
+      </div>
+
+      <div class="rate-strip">
+        <div>
+          <div class="rate-figure" id="rate-primary">1 USD = ₹86.50</div>
+          <div class="rate-meta-inline" id="rate-source-label">Loading live rates…</div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-refresh-rate" title="Refresh live exchange rates">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
             <path d="M3 3v5h5" />
             <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
             <path d="M16 16h5v5" />
           </svg>
-          <span>Refresh</span>
+          <span>Sync</span>
         </button>
-      </div>
-
-      <div class="rate-meta">
-        <span id="rate-source-label">Loading live rate…</span>
-        <button type="button" class="text-link" id="btn-toggle-custom">Custom rate</button>
-      </div>
-
-      <div class="custom-rate-drawer hidden" id="custom-rate-drawer">
-        <label class="custom-rate-row" for="input-custom-rate">
-          <input type="checkbox" id="toggle-custom-rate" />
-          <span>Override: 1 USD = ₹</span>
-          <input
-            type="number"
-            id="input-custom-rate"
-            min="1"
-            max="1000"
-            step="0.05"
-            value="86.50"
-          />
-        </label>
       </div>
     </section>
 
@@ -73,41 +66,41 @@
       <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
         <button type="button" class="seg-btn active" data-mode="badge" id="mode-badge" role="radio" aria-checked="true">
           <span class="seg-title">Badge</span>
-          <span class="seg-preview">₹999 <em>$11.55</em></span>
+          <span class="seg-preview" id="preview-badge">₹999 <em>$11.55</em></span>
         </button>
         <button type="button" class="seg-btn" data-mode="replace" id="mode-replace" role="radio" aria-checked="false">
           <span class="seg-title">Replace</span>
-          <span class="seg-preview">$11.55</span>
+          <span class="seg-preview" id="preview-replace">$11.55</span>
         </button>
         <button type="button" class="seg-btn" data-mode="tooltip" id="mode-tooltip" role="radio" aria-checked="false">
           <span class="seg-title">Hover</span>
-          <span class="seg-preview"><u>₹999</u></span>
+          <span class="seg-preview" id="preview-tooltip"><u>₹999</u></span>
         </button>
       </div>
     </section>
 
-    <!-- Quick Bidirectional Converter -->
+    <!-- Quick Bidirectional Multi-Currency Converter -->
     <section class="converter-group" aria-labelledby="calc-label">
       <div class="section-label-row">
         <span class="section-label" id="calc-label">Quick Converter</span>
-        <span class="hint-text">Supports Lakh &amp; Cr</span>
+        <span class="hint-text">Supports Lakh, Cr, K, M</span>
       </div>
       <div class="calc-grid">
         <div class="calc-field">
-          <label for="calc-inr">INR (₹)</label>
+          <select id="calc-from-currency" class="mini-currency-select" aria-label="Convert from currency"></select>
           <input
             type="text"
-            id="calc-inr"
+            id="calc-from-input"
             placeholder="e.g. 1,499 or 12.5 Lakh"
             autocomplete="off"
           />
         </div>
-        <div class="calc-swap" aria-hidden="true">⇄</div>
+        <button type="button" class="calc-swap-btn" id="btn-calc-swap" title="Swap currencies" aria-label="Swap quick converter currencies">⇄</button>
         <div class="calc-field">
-          <label for="calc-usd">USD ($)</label>
+          <select id="calc-to-currency" class="mini-currency-select" aria-label="Convert to currency"></select>
           <input
             type="text"
-            id="calc-usd"
+            id="calc-to-input"
             placeholder="0.00"
             autocomplete="off"
           />

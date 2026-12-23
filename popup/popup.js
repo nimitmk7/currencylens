@@ -1,6 +1,7 @@
 /**
  * CurrencyLens Popup Controller
- * Connects popup controls with background exchange-rate service and active tab content script.
+ * Manages user-selectable destination currency (`targetCurrency`), auto-detected page currency stats,
+ * display mode switching, per-site pause, and any-to-any Quick Converter.
  */
 (function () {
   'use strict';
@@ -10,48 +11,75 @@
   const els = {
     toggleEnabled: document.getElementById('toggle-enabled'),
     pageStatsText: document.getElementById('page-stats-text'),
+    detectedSourceBadge: document.getElementById('detected-source-badge'),
+    selectTargetCurrency: document.getElementById('select-target-currency'),
     ratePrimary: document.getElementById('rate-primary'),
-    rateSecondary: document.getElementById('rate-secondary'),
     rateSourceLabel: document.getElementById('rate-source-label'),
     btnRefreshRate: document.getElementById('btn-refresh-rate'),
-    btnToggleCustom: document.getElementById('btn-toggle-custom'),
-    customRateDrawer: document.getElementById('custom-rate-drawer'),
-    toggleCustomRate: document.getElementById('toggle-custom-rate'),
-    inputCustomRate: document.getElementById('input-custom-rate'),
     modeButtons: Array.from(document.querySelectorAll('.seg-btn[data-mode]')),
-    calcInr: document.getElementById('calc-inr'),
-    calcUsd: document.getElementById('calc-usd'),
+    previewBadge: document.getElementById('preview-badge'),
+    previewReplace: document.getElementById('preview-replace'),
+    previewTooltip: document.getElementById('preview-tooltip'),
+    calcFromCurrency: document.getElementById('calc-from-currency'),
+    calcToCurrency: document.getElementById('calc-to-currency'),
+    calcFromInput: document.getElementById('calc-from-input'),
+    calcToInput: document.getElementById('calc-to-input'),
+    btnCalcSwap: document.getElementById('btn-calc-swap'),
     btnSitePause: document.getElementById('btn-site-pause'),
     toggleBadgeCount: document.getElementById('toggle-badge-count')
   };
 
   let settings = {
     enabled: true,
+    targetCurrency: 'USD',
     displayMode: 'badge',
-    useCustomRate: false,
-    customInrPerUsd: 86.5,
     pausedHosts: [],
     showBadgeCount: true
   };
 
   let rateData = {
-    usdPerInr: 1 / 86.5,
-    inrPerUsd: 86.5,
+    base: 'USD',
+    rates: Parser.FALLBACK_RATES_PER_USD,
     source: 'Default',
     updatedAt: Date.now()
   };
 
   let activeHostname = '';
+  let pageDetectedCurrencies = [];
 
-  function getEffectiveUsdPerInr() {
-    if (settings.useCustomRate && Number(settings.customInrPerUsd) > 0) {
-      return 1 / Number(settings.customInrPerUsd);
+  function populateCurrencyDropdowns() {
+    els.selectTargetCurrency.innerHTML = '';
+    els.calcFromCurrency.innerHTML = '';
+    els.calcToCurrency.innerHTML = '';
+
+    for (const c of Parser.CURRENCIES) {
+      const fullOpt = document.createElement('option');
+      fullOpt.value = c.code;
+      fullOpt.textContent = `${c.code} (${c.symbol}) — ${c.name}`;
+      els.selectTargetCurrency.appendChild(fullOpt);
+
+      const miniFrom = document.createElement('option');
+      miniFrom.value = c.code;
+      miniFrom.textContent = `${c.code} (${c.symbol})`;
+      els.calcFromCurrency.appendChild(miniFrom);
+
+      const miniTo = document.createElement('option');
+      miniTo.value = c.code;
+      miniTo.textContent = `${c.code} (${c.symbol})`;
+      els.calcToCurrency.appendChild(miniTo);
     }
-    return Number(rateData.usdPerInr) || 1 / 86.5;
   }
 
-  function getEffectiveInrPerUsd() {
-    return 1 / getEffectiveUsdPerInr();
+  function getRatesTable() {
+    return (rateData && rateData.rates) || Parser.FALLBACK_RATES_PER_USD;
+  }
+
+  function getReferenceSourceCurrency() {
+    const target = settings.targetCurrency || 'USD';
+    if (pageDetectedCurrencies.length > 0 && pageDetectedCurrencies[0] !== target) {
+      return pageDetectedCurrencies[0];
+    }
+    return target === 'INR' ? 'USD' : 'INR';
   }
 
   function formatRelativeTime(timestamp) {
@@ -65,36 +93,62 @@
     return `${Math.floor(diffHr / 24)}d ago`;
   }
 
+  function updateDisplayPreviews() {
+    const target = settings.targetCurrency || 'USD';
+    const sampleSource = getReferenceSourceCurrency();
+    const sampleAmount = sampleSource === 'INR' ? 999 : sampleSource === 'JPY' ? 1500 : 49;
+    const sampleSrcFormatted = Parser.formatCurrency(sampleAmount, sampleSource).display;
+    const converted = Parser.convertAmount(sampleAmount, sampleSource, target, getRatesTable());
+    const sampleTargetFormatted = Parser.formatCurrency(converted, target).display;
+
+    els.previewBadge.innerHTML = '';
+    els.previewBadge.appendChild(document.createTextNode(`${sampleSrcFormatted} `));
+    const em = document.createElement('em');
+    em.textContent = sampleTargetFormatted;
+    els.previewBadge.appendChild(em);
+
+    els.previewReplace.textContent = sampleTargetFormatted;
+
+    els.previewTooltip.innerHTML = '';
+    const u = document.createElement('u');
+    u.textContent = sampleSrcFormatted;
+    els.previewTooltip.appendChild(u);
+  }
+
   function renderUI() {
+    const target = settings.targetCurrency || 'USD';
     document.body.classList.toggle('is-disabled', !settings.enabled);
     els.toggleEnabled.checked = Boolean(settings.enabled);
     els.toggleBadgeCount.checked = Boolean(settings.showBadgeCount);
+    els.selectTargetCurrency.value = target;
 
-    const inrPerUsd = getEffectiveInrPerUsd();
-    const usdFor1000Inr = 1000 * getEffectiveUsdPerInr();
-    els.ratePrimary.textContent = `1 USD = ₹${inrPerUsd.toFixed(2)}`;
-    els.rateSecondary.textContent = `₹1,000 = ${Parser.formatUsd(usdFor1000Inr).exact}`;
-
-    if (settings.useCustomRate) {
-      els.rateSourceLabel.textContent = 'Using manual custom rate';
-      els.customRateDrawer.classList.remove('hidden');
+    if (pageDetectedCurrencies.length > 0) {
+      const topList = pageDetectedCurrencies.slice(0, 2).join(', ');
+      els.detectedSourceBadge.textContent = `Auto (${topList})`;
     } else {
-      const rel = formatRelativeTime(rateData.updatedAt);
-      els.rateSourceLabel.textContent = `${rateData.source || 'Live rate'}${rel ? ` · ${rel}` : ''}`;
+      els.detectedSourceBadge.textContent = 'Auto-detect';
     }
 
-    els.toggleCustomRate.checked = Boolean(settings.useCustomRate);
-    if (document.activeElement !== els.inputCustomRate) {
-      els.inputCustomRate.value = Number(
-        settings.customInrPerUsd || rateData.inrPerUsd || 86.5
-      ).toFixed(2);
+    const refSource = getReferenceSourceCurrency();
+    const rates = getRatesTable();
+    const oneTargetInSource = Parser.convertAmount(1, target, refSource, rates);
+    if (oneTargetInSource >= 0.5) {
+      els.ratePrimary.textContent = `1 ${target} = ${oneTargetInSource.toFixed(2)} ${refSource}`;
+    } else {
+      const oneSourceInTarget = Parser.convertAmount(1, refSource, target, rates);
+      els.ratePrimary.textContent = `1 ${refSource} = ${oneSourceInTarget.toFixed(2)} ${target}`;
     }
+
+    const rel = formatRelativeTime(rateData.updatedAt);
+    els.rateSourceLabel.textContent = `${rateData.source || 'Live rates'}${rel ? ` · ${rel}` : ''}`;
 
     for (const btn of els.modeButtons) {
       const isSelected = btn.dataset.mode === settings.displayMode;
       btn.classList.toggle('active', isSelected);
       btn.setAttribute('aria-checked', String(isSelected));
     }
+
+    updateDisplayPreviews();
 
     if (activeHostname) {
       els.btnSitePause.disabled = false;
@@ -106,11 +160,6 @@
     } else {
       els.btnSitePause.disabled = true;
       els.btnSitePause.textContent = 'No web page active';
-    }
-
-    // Recompute quick converter if INR input has a value
-    if (els.calcInr.value.trim()) {
-      updateUsdFromInr();
     }
   }
 
@@ -132,6 +181,7 @@
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.url || !/^https?:\/\//i.test(tab.url)) {
         activeHostname = '';
+        pageDetectedCurrencies = [];
         els.pageStatsText.textContent = 'Open any webpage to convert prices';
         renderUI();
         return;
@@ -154,52 +204,91 @@
 
       chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_STATS' }, (stats) => {
         if (chrome.runtime.lastError || !stats) {
+          pageDetectedCurrencies = [];
           els.pageStatsText.textContent = 'Reload tab to scan existing prices';
-        } else if (stats.count === 0) {
-          els.pageStatsText.textContent = 'No INR prices detected on page';
         } else {
-          els.pageStatsText.textContent = `${stats.count} INR price${stats.count === 1 ? '' : 's'} converted`;
+          pageDetectedCurrencies = Array.isArray(stats.detectedCurrencies)
+            ? stats.detectedCurrencies
+            : [];
+          if (stats.count === 0) {
+            els.pageStatsText.textContent = `No non-${settings.targetCurrency} prices on page`;
+          } else {
+            const srcLabel = pageDetectedCurrencies.slice(0, 3).join(', ');
+            els.pageStatsText.textContent = `${stats.count} price${stats.count === 1 ? '' : 's'} (${srcLabel} → ${settings.targetCurrency})`;
+            // Sync Quick Converter source currency to detected page currency if different from target
+            if (pageDetectedCurrencies[0] && pageDetectedCurrencies[0] !== els.calcToCurrency.value) {
+              els.calcFromCurrency.value = pageDetectedCurrencies[0];
+              recomputeToFromSource();
+            }
+          }
         }
         renderUI();
       });
     } catch (_) {
-      els.pageStatsText.textContent = 'Ready to convert INR prices';
+      els.pageStatsText.textContent = 'Ready to convert webpage prices';
     }
   }
 
-  function updateUsdFromInr() {
-    const raw = els.calcInr.value.trim();
+  function recomputeToFromSource() {
+    const raw = els.calcFromInput.value.trim();
     if (!raw) {
-      els.calcUsd.value = '';
+      els.calcToInput.value = '';
       return;
     }
-    const inrVal = Parser.parseLooseInrInput(raw);
-    if (!Number.isFinite(inrVal) || inrVal <= 0) {
-      els.calcUsd.value = '';
+    const parsed = Parser.parseLoosePriceInput(raw);
+    if (parsed.currency && Parser.CURRENCY_MAP[parsed.currency]) {
+      els.calcFromCurrency.value = parsed.currency;
+    }
+    if (!Number.isFinite(parsed.amount) || parsed.amount <= 0) {
+      els.calcToInput.value = '';
       return;
     }
-    const usdVal = inrVal * getEffectiveUsdPerInr();
-    els.calcUsd.value = usdVal < 0.01 ? usdVal.toFixed(4) : usdVal.toFixed(2);
+    const fromCode = els.calcFromCurrency.value;
+    const toCode = els.calcToCurrency.value;
+    const result = Parser.convertAmount(parsed.amount, fromCode, toCode, getRatesTable());
+    const meta = Parser.getCurrencyMeta(toCode);
+    if (!Number.isFinite(result)) {
+      els.calcToInput.value = '';
+    } else if (meta.zeroDecimal) {
+      els.calcToInput.value = String(Math.round(result));
+    } else {
+      els.calcToInput.value = result < 0.01 ? result.toFixed(4) : result.toFixed(2);
+    }
   }
 
-  function updateInrFromUsd() {
-    const raw = els.calcUsd.value.replace(/[$,\s]/g, '');
+  function recomputeSourceFromTo() {
+    const raw = els.calcToInput.value.replace(/[^0-9.,]/g, '');
     if (!raw) {
-      els.calcInr.value = '';
+      els.calcFromInput.value = '';
       return;
     }
-    const usdVal = Number.parseFloat(raw);
-    if (!Number.isFinite(usdVal) || usdVal <= 0) {
-      els.calcInr.value = '';
+    const amount = Parser.parseLocalizedAmount(raw, '');
+    if (!Number.isFinite(amount) || amount <= 0) {
+      els.calcFromInput.value = '';
       return;
     }
-    const inrVal = usdVal * getEffectiveInrPerUsd();
-    els.calcInr.value = Math.round(inrVal * 100) / 100;
+    const fromCode = els.calcFromCurrency.value;
+    const toCode = els.calcToCurrency.value;
+    const reversed = Parser.convertAmount(amount, toCode, fromCode, getRatesTable());
+    const meta = Parser.getCurrencyMeta(fromCode);
+    els.calcFromInput.value = meta.zeroDecimal
+      ? String(Math.round(reversed))
+      : String(Math.round(reversed * 100) / 100);
   }
 
   // Event listeners
   els.toggleEnabled.addEventListener('change', () => {
     saveSettings({ enabled: els.toggleEnabled.checked });
+  });
+
+  els.selectTargetCurrency.addEventListener('change', () => {
+    const newTarget = els.selectTargetCurrency.value;
+    els.calcToCurrency.value = newTarget;
+    if (els.calcFromCurrency.value === newTarget) {
+      els.calcFromCurrency.value = newTarget === 'INR' ? 'USD' : 'INR';
+    }
+    recomputeToFromSource();
+    saveSettings({ targetCurrency: newTarget });
   });
 
   els.toggleBadgeCount.addEventListener('change', () => {
@@ -220,35 +309,11 @@
       if (res && res.rateData) {
         rateData = res.rateData;
       }
-      if (settings.useCustomRate) {
-        await saveSettings({ useCustomRate: false });
-      }
     } finally {
       els.btnRefreshRate.classList.remove('spinning');
       els.btnRefreshRate.disabled = false;
+      recomputeToFromSource();
       renderUI();
-    }
-  });
-
-  els.btnToggleCustom.addEventListener('click', () => {
-    els.customRateDrawer.classList.toggle('hidden');
-  });
-
-  els.toggleCustomRate.addEventListener('change', () => {
-    const val = Number.parseFloat(els.inputCustomRate.value);
-    saveSettings({
-      useCustomRate: els.toggleCustomRate.checked,
-      customInrPerUsd: Number.isFinite(val) && val > 0 ? val : 86.5
-    });
-  });
-
-  els.inputCustomRate.addEventListener('input', () => {
-    const val = Number.parseFloat(els.inputCustomRate.value);
-    if (Number.isFinite(val) && val > 0) {
-      saveSettings({
-        useCustomRate: true,
-        customInrPerUsd: val
-      });
     }
   });
 
@@ -263,11 +328,21 @@
     saveSettings({ pausedHosts: Array.from(currentPaused) });
   });
 
-  els.calcInr.addEventListener('input', updateUsdFromInr);
-  els.calcUsd.addEventListener('input', updateInrFromUsd);
+  els.calcFromCurrency.addEventListener('change', recomputeToFromSource);
+  els.calcToCurrency.addEventListener('change', recomputeToFromSource);
+  els.calcFromInput.addEventListener('input', recomputeToFromSource);
+  els.calcToInput.addEventListener('input', recomputeSourceFromTo);
+
+  els.btnCalcSwap.addEventListener('click', () => {
+    const prevFrom = els.calcFromCurrency.value;
+    els.calcFromCurrency.value = els.calcToCurrency.value;
+    els.calcToCurrency.value = prevFrom;
+    recomputeToFromSource();
+  });
 
   // Initialize
   (async function initPopup() {
+    populateCurrencyDropdowns();
     try {
       const res = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
       if (res) {
@@ -277,9 +352,15 @@
     } catch (_) {
       // Ignore outside Chrome runtime
     }
-    els.calcInr.value = '1,499';
+
+    const target = settings.targetCurrency || 'USD';
+    els.selectTargetCurrency.value = target;
+    els.calcToCurrency.value = target;
+    els.calcFromCurrency.value = target === 'INR' ? 'USD' : 'INR';
+    els.calcFromInput.value = target === 'INR' ? '49.99' : '1,499';
+
     renderUI();
-    updateUsdFromInr();
+    recomputeToFromSource();
     queryActiveTabStats();
   })();
 })();

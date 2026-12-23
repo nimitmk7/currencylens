@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "CurrencyLens — Live Webpage Price Converter",
   "short_name": "CurrencyLens",
-  "version": "1.0.0",
-  "description": "Automatically detects currency prices on webpages (v1: INR ₹, Rs., Lakh, Crore → USD) and shows converted values using live exchange rates.",
+  "version": "1.1.0",
+  "description": "Auto-detects prices in 30+ global currencies on any webpage and converts them live into your chosen currency.",
   "permissions": [
     "storage",
     "alarms",

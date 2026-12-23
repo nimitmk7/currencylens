@@ -1,20 +1,50 @@
 /**
  * Background Service Worker for CurrencyLens
- * Handles fetching, caching, and refreshing live exchange rates,
- * managing default user preferences, badge counts, and context menu quick-conversion.
+ * Fetches and caches a complete global multi-currency exchange rate table (160+ currencies relative to USD),
+ * syncs user preferences (including user-selected targetCurrency), updates toolbar counts, and runs context menus.
  */
 
 const ALARM_NAME = 'currencylens-refresh-rate';
 const REFRESH_INTERVAL_MINUTES = 360; // Refresh every 6 hours
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const FALLBACK_INR_PER_USD = 86.5; // Safe fallback if all APIs are unreachable
+
+const FALLBACK_RATES = {
+  USD: 1,
+  EUR: 0.92,
+  GBP: 0.79,
+  INR: 86.5,
+  CAD: 1.4,
+  AUD: 1.55,
+  JPY: 154.0,
+  CNY: 7.25,
+  SGD: 1.35,
+  CHF: 0.88,
+  AED: 3.6725,
+  HKD: 7.78,
+  NZD: 1.7,
+  KRW: 1430.0,
+  SEK: 10.8,
+  NOK: 11.1,
+  DKK: 6.86,
+  MXN: 20.2,
+  BRL: 5.9,
+  ZAR: 18.2,
+  THB: 34.2,
+  MYR: 4.45,
+  IDR: 16100.0,
+  PHP: 58.0,
+  VND: 25400.0,
+  PLN: 4.02,
+  TRY: 35.2,
+  SAR: 3.75,
+  ILS: 3.65,
+  TWD: 32.5
+};
 
 const DEFAULT_SETTINGS = {
   enabled: true,
+  targetCurrency: 'USD', // User-selected destination currency
   displayMode: 'badge', // 'badge' | 'replace' | 'tooltip'
-  showOriginalOnReplace: true,
-  useCustomRate: false,
-  customInrPerUsd: 86.5,
   pausedHosts: [],
   showBadgeCount: true
 };
@@ -22,47 +52,59 @@ const DEFAULT_SETTINGS = {
 const RATE_PROVIDERS = [
   {
     name: 'ExchangeRate-API',
-    url: 'https://open.er-api.com/v6/latest/INR',
+    url: 'https://open.er-api.com/v6/latest/USD',
     parse: (data) => {
-      if (data && data.result === 'success' && data.rates && typeof data.rates.USD === 'number') {
-        return data.rates.USD;
-      }
-      return null;
-    }
-  },
-  {
-    name: 'Frankfurter (ECB)',
-    url: 'https://api.frankfurter.dev/v1/latest?base=INR&symbols=USD',
-    parse: (data) => {
-      if (data && data.rates && typeof data.rates.USD === 'number') {
-        return data.rates.USD;
+      if (data && data.result === 'success' && data.rates && typeof data.rates === 'object') {
+        return { ...FALLBACK_RATES, ...normalizeRatesObject(data.rates), USD: 1 };
       }
       return null;
     }
   },
   {
     name: 'Currency-API (jsDelivr)',
-    url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/inr.json',
+    url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',
     parse: (data) => {
-      if (data && data.inr && typeof data.inr.usd === 'number') {
-        return data.inr.usd;
+      if (data && data.usd && typeof data.usd === 'object') {
+        return { ...FALLBACK_RATES, ...normalizeRatesObject(data.usd), USD: 1 };
+      }
+      return null;
+    }
+  },
+  {
+    name: 'Frankfurter (ECB)',
+    url: 'https://api.frankfurter.dev/v1/latest?base=USD',
+    parse: (data) => {
+      if (data && data.rates && typeof data.rates === 'object') {
+        return { ...FALLBACK_RATES, ...normalizeRatesObject(data.rates), USD: 1 };
       }
       return null;
     }
   }
 ];
 
+function normalizeRatesObject(rawRates) {
+  const normalized = {};
+  for (const [k, v] of Object.entries(rawRates)) {
+    const num = Number(v);
+    if (Number.isFinite(num) && num > 0) {
+      normalized[k.toUpperCase()] = num;
+    }
+  }
+  return normalized;
+}
+
 /**
- * Fetch live INR -> USD exchange rate across providers with automatic fallback.
+ * Fetch live multi-currency exchange rate table across providers with automatic fallback.
  */
-async function fetchLiveExchangeRate(force = false) {
+async function fetchLiveExchangeRates(force = false) {
   const stored = await chrome.storage.local.get(['rateData']);
   const existing = stored.rateData;
 
   if (
     !force &&
     existing &&
-    existing.usdPerInr &&
+    existing.rates &&
+    existing.rates.INR &&
     !existing.isFallback &&
     Date.now() - existing.updatedAt < CACHE_TTL_MS
   ) {
@@ -81,12 +123,12 @@ async function fetchLiveExchangeRate(force = false) {
 
       if (!response.ok) continue;
       const json = await response.json();
-      const usdPerInr = provider.parse(json);
+      const rates = provider.parse(json);
 
-      if (usdPerInr && usdPerInr > 0 && usdPerInr < 1) {
+      if (rates && rates.INR > 0 && rates.EUR > 0) {
         const rateData = {
-          usdPerInr,
-          inrPerUsd: 1 / usdPerInr,
+          base: 'USD',
+          rates,
           source: provider.name,
           updatedAt: Date.now(),
           isFallback: false
@@ -100,14 +142,13 @@ async function fetchLiveExchangeRate(force = false) {
     }
   }
 
-  // Keep last known live rate if available, otherwise fall back cleanly
-  if (existing && existing.usdPerInr) {
+  if (existing && existing.rates) {
     return existing;
   }
 
   const fallbackData = {
-    usdPerInr: 1 / FALLBACK_INR_PER_USD,
-    inrPerUsd: FALLBACK_INR_PER_USD,
+    base: 'USD',
+    rates: FALLBACK_RATES,
     source: 'Offline Fallback',
     updatedAt: Date.now(),
     isFallback: true
@@ -116,9 +157,6 @@ async function fetchLiveExchangeRate(force = false) {
   return fallbackData;
 }
 
-/**
- * Ensure default settings exist in storage.
- */
 async function ensureDefaults() {
   const stored = await chrome.storage.local.get(['settings']);
   const merged = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
@@ -126,9 +164,6 @@ async function ensureDefaults() {
   return merged;
 }
 
-/**
- * Broadcast updates to active content scripts so pages update immediately.
- */
 async function broadcastToTabs(message) {
   try {
     const tabs = await chrome.tabs.query({});
@@ -142,34 +177,32 @@ async function broadcastToTabs(message) {
   }
 }
 
-/**
- * Set up right-click context menu for converting selected INR text.
- */
-function setupContextMenu() {
+function setupContextMenu(targetCurrency = 'USD') {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: 'currencylens-convert-selection',
-      title: 'CurrencyLens: Convert "%s"',
+      title: `CurrencyLens: Convert "%s" to ${targetCurrency}`,
       contexts: ['selection']
     });
   });
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  await ensureDefaults();
-  setupContextMenu();
+  const settings = await ensureDefaults();
+  setupContextMenu(settings.targetCurrency);
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: REFRESH_INTERVAL_MINUTES });
-  await fetchLiveExchangeRate(true);
+  await fetchLiveExchangeRates(true);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  await ensureDefaults();
-  await fetchLiveExchangeRate(false);
+  const settings = await ensureDefaults();
+  setupContextMenu(settings.targetCurrency);
+  await fetchLiveExchangeRates(false);
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
-    await fetchLiveExchangeRate(true);
+    await fetchLiveExchangeRates(true);
   }
 });
 
@@ -188,7 +221,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'GET_STATE') {
     (async () => {
       const settings = await ensureDefaults();
-      const rateData = await fetchLiveExchangeRate(false);
+      const rateData = await fetchLiveExchangeRates(false);
       sendResponse({ settings, rateData });
     })();
     return true;
@@ -196,7 +229,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'REFRESH_RATE') {
     (async () => {
-      const rateData = await fetchLiveExchangeRate(true);
+      const rateData = await fetchLiveExchangeRates(true);
       sendResponse({ rateData });
     })();
     return true;
@@ -205,8 +238,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'UPDATE_SETTINGS') {
     (async () => {
       const current = await ensureDefaults();
+      const prevTarget = current.targetCurrency;
       const settings = { ...current, ...(message.settings || {}) };
       await chrome.storage.local.set({ settings });
+      if (settings.targetCurrency && settings.targetCurrency !== prevTarget) {
+        setupContextMenu(settings.targetCurrency);
+      }
       await broadcastToTabs({ type: 'SETTINGS_UPDATED', settings });
       if (!settings.enabled || !settings.showBadgeCount) {
         const tabs = await chrome.tabs.query({});

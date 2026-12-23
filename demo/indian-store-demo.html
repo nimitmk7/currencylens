@@ -3,22 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CurrencyLens Test Page — Sample Indian Prices</title>
+  <title>CurrencyLens Demo Storefront — Multi-Currency Test Page</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f7f7f5;
       color: #18181b;
-      max-width: 840px;
+      max-width: 880px;
       margin: 40px auto;
       padding: 0 20px;
       line-height: 1.6;
     }
     h1 { font-size: 26px; margin-bottom: 6px; letter-spacing: -0.02em; }
-    p.lead { color: #52525b; margin-top: 0; margin-bottom: 24px; }
+    h2 { font-size: 18px; margin: 28px 0 12px; letter-spacing: -0.01em; }
+    p.lead { color: #52525b; margin-top: 0; margin-bottom: 22px; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
       gap: 16px;
     }
     .card {
@@ -62,52 +63,56 @@
   </style>
 </head>
 <body>
-  <h1>CurrencyLens Demo Storefront</h1>
-  <p class="lead">Open this page in Chrome with CurrencyLens enabled (remember to allow "Allow access to file URLs" in extension settings if opening via <code>file://</code>) to test every Indian Rupee format.</p>
+  <h1>CurrencyLens Multi-Currency Demo</h1>
+  <p class="lead">Open the CurrencyLens popup and change <strong>Convert To</strong> between <code>USD</code>, <code>INR</code>, <code>EUR</code>, <code>GBP</code>, <code>JPY</code>, etc. — every foreign price updates live while prices already in your target currency stay untouched.</p>
 
+  <h2>Indian Rupee Formats (₹, Rs., INR, Lakh, Crore)</h2>
   <div class="grid" id="product-grid">
     <div class="card">
-      <div class="tag">Standard Symbol</div>
-      <div class="title">Filter Coffee Starter Kit</div>
-      <div class="price">₹649</div>
-      <div class="mrp">MRP: ₹899 (Save ₹250)</div>
-    </div>
-
-    <div class="card">
-      <div class="tag">Indian Comma Grouping</div>
+      <div class="tag">Standard &amp; Indian Commas</div>
       <div class="title">14-inch Laptop Pro M4</div>
       <div class="price">₹1,69,900.00</div>
-      <div class="mrp">EMI from Rs. 7,995/month</div>
+      <div class="mrp">EMI from Rs. 7,995/- per month</div>
     </div>
 
     <div class="card">
-      <div class="tag">Split DOM (Amazon.in Style)</div>
+      <div class="tag">Split DOM (Amazon Style)</div>
       <div class="title">Noise-Cancelling Headphones</div>
       <div class="a-price">
         <span class="a-price-symbol">₹</span><span class="a-price-whole">18,990</span><span class="a-price-fraction">00</span>
       </div>
-      <div class="mrp">Delivery: ₹40</div>
-    </div>
-
-    <div class="card">
-      <div class="tag">Rs. &amp; /- Format</div>
-      <div class="title">Jaipur Boutique Hotel (Per Night)</div>
-      <div class="price">Rs. 12,500/-</div>
       <div class="mrp">Taxes: 2,250 INR</div>
     </div>
 
     <div class="card">
-      <div class="tag">Lakh Multiplier</div>
-      <div class="title">Compact Electric SUV (Ex-Showroom)</div>
+      <div class="tag">Lakh &amp; Crore Multipliers</div>
+      <div class="title">Electric SUV &amp; Penthouse</div>
       <div class="price">₹14.85 Lakh</div>
-      <div class="mrp">Top variant: ₹19.2L</div>
+      <div class="mrp">Sea-facing apartment: ₹3.45 Cr</div>
+    </div>
+  </div>
+
+  <h2>Global Auto-Detected Currencies (EUR, GBP, JPY, CAD, USD, AED)</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="tag">Euro (European Formatting)</div>
+      <div class="title">Berlin Espresso Machine</div>
+      <div class="price">1.299,50 €</div>
+      <div class="mrp">Beans pack: €29,99</div>
     </div>
 
     <div class="card">
-      <div class="tag">Crore Multiplier</div>
-      <div class="title">3BHK Sea-Facing Apartment</div>
-      <div class="price">₹3.45 Cr</div>
-      <div class="mrp">Booking amount: INR 5 Lakh</div>
+      <div class="tag">British Pound &amp; Yen</div>
+      <div class="title">London Flight + Tokyo Rail</div>
+      <div class="price">£489.00</div>
+      <div class="mrp">Shinkansen pass: ¥29,650</div>
+    </div>
+
+    <div class="card">
+      <div class="tag">USD, CAD &amp; AED</div>
+      <div class="title">Global SaaS &amp; Travel</div>
+      <div class="price">$49.00</div>
+      <div class="mrp">Toronto: CA$68 · Dubai: AED 180</div>
     </div>
   </div>
 
@@ -117,16 +122,17 @@
   </div>
 
   <script>
-    let counter = 1;
+    const samples = ['₹2,499', '€89,90', '£65.00', '¥12,800', 'CA$119', '$79.00'];
+    let counter = 0;
     document.getElementById('add-dynamic').addEventListener('click', () => {
-      const amount = (Math.floor(Math.random() * 45) + 5) * 100 - 1;
+      const sample = samples[counter % samples.length];
+      counter++;
       const card = document.createElement('div');
       card.className = 'card';
       card.innerHTML = `
-        <div class="tag">Dynamic AJAX Item #${counter++}</div>
-        <div class="title">Flash Sale Accessory</div>
-        <div class="price">₹${amount.toLocaleString('en-IN')}</div>
-        <div class="mrp">Was Rs. ${(amount + 400).toLocaleString('en-IN')}/-</div>
+        <div class="tag">Dynamic AJAX Item #${counter}</div>
+        <div class="title">Global Flash Deal</div>
+        <div class="price">${sample}</div>
       `;
       document.getElementById('product-grid').appendChild(card);
     });

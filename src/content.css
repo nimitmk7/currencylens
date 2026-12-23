@@ -1,14 +1,14 @@
 /**
  * CurrencyLens Content Script Styles
- * Scoped classes and IDs to avoid colliding with host websites.
+ * Scoped with .cl-price-* classes to avoid colliding with host websites.
  */
 
-.rl-inr-wrap {
+.cl-price-wrap {
   display: inline;
   position: relative;
 }
 
-.rl-inr-badge {
+.cl-price-badge {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -27,29 +27,29 @@
   vertical-align: baseline;
   white-space: nowrap;
   cursor: help;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
   text-decoration: none !important;
 }
 
-.rl-inr-badge:hover {
+.cl-price-badge:hover {
   background-color: #d1f0ec !important;
   border-color: rgba(15, 118, 110, 0.45) !important;
 }
 
-.rl-inr-replaced {
+.cl-price-replaced {
   color: inherit;
   border-bottom: 1px dashed rgba(15, 118, 110, 0.55);
   font-variant-numeric: tabular-nums;
   cursor: help;
 }
 
-.rl-inr-tooltip-target {
+.cl-price-tooltip-target {
   border-bottom: 1px dotted rgba(15, 118, 110, 0.65);
   cursor: help;
 }
 
-/* Floating hover tooltip & selection conversion toast */
-#rl-inr-floating-tooltip {
+/* Floating hover tooltip */
+#cl-floating-tooltip {
   position: fixed;
   z-index: 2147483646;
   pointer-events: none;
@@ -66,27 +66,28 @@
   font-size: 12px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
-  max-width: 280px;
+  max-width: 300px;
 }
 
-#rl-inr-floating-tooltip.rl-visible {
+#cl-floating-tooltip.cl-visible {
   opacity: 1;
   transform: translateY(0);
 }
 
-#rl-inr-floating-tooltip .rl-tt-primary {
+#cl-floating-tooltip .cl-tt-primary {
   font-weight: 600;
   color: #5eead4;
   font-size: 13px;
 }
 
-#rl-inr-floating-tooltip .rl-tt-secondary {
+#cl-floating-tooltip .cl-tt-secondary {
   color: #d1d5db;
   font-size: 11px;
   margin-top: 2px;
 }
 
-#rl-inr-toast {
+/* Right-click selection conversion toast */
+#cl-selection-toast {
   position: fixed;
   bottom: 20px;
   right: 20px;
@@ -106,12 +107,12 @@
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-#rl-inr-toast.rl-toast-show {
+#cl-selection-toast.cl-toast-show {
   opacity: 1;
   transform: translateY(0);
 }
 
-#rl-inr-toast strong {
+#cl-selection-toast strong {
   color: #5eead4;
   font-weight: 700;
 }

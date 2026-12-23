@@ -1,39 +1,34 @@
 # CurrencyLens — Live Webpage Price Converter (Chrome Extension)
 
-A Manifest V3 Chrome extension that automatically detects currency prices on webpages and displays converted values using live exchange rates.
-
-> **Current Release (v1.0)**: Converts Indian Rupee (`₹`, `Rs.`, `Rs`, `INR`, `Lakh`, `Crore`) prices to US Dollars (`USD`).
-> **Planned Next Version (v2.0)**: Any-currency to any-currency conversion across global currencies (`USD`, `EUR`, `GBP`, `INR`, `JPY`, `CAD`, `AUD`, `SGD`, etc.).
+A Manifest V3 Chrome extension that **automatically detects prices in 30+ global currencies** on any webpage and converts them live into **your chosen destination currency**.
 
 ## Features
 
-- **Live Exchange Rates with Multi-Provider Fallback**: Automatically fetches live exchange rates (primary: ExchangeRate-API, fallbacks: ECB Frankfurter & jsDelivr Currency-API), caches for 6 hours via `chrome.alarms`, and supports one-click refresh or a **manual custom rate override**.
-- **Comprehensive Indian Price Parsing (v1)**:
-  - Standard & Indian lakh/crore comma grouping (`₹1,499`, `₹1,69,900.00`, `₹2,45,00,000`)
-  - Currency prefixes and suffixes (`₹`, `Rs.`, `Rs`, `INR`, `/-`, e.g., `Rs. 12,500/-`, `2,250 INR`)
-  - Magnitude multipliers (`K`, `Thousand`, `L`, `Lac`, `Lakh`, `Cr`, `Crore` — e.g., `₹14.85 Lakh`, `₹3.45 Cr`)
-  - **Split-DOM E-Commerce Prices**: Handles sites like Amazon.in where the `₹` symbol, whole digits, and paise fraction live in separate nested `<span>` elements.
-- **3 Live Display Modes** (switches instantaneously without reloading tabs):
-  1. **Badge** *(default)* — Shows a compact pill beside the original price: `₹1,499` `$17.33`
-  2. **Replace** — Replaces source currency text inline with the converted price (`$17.33`) and reveals the original amount on hover
-  3. **Hover** — Keeps page layout untouched with a subtle dotted underline and shows a detailed conversion tooltip on hover
-- **SPA & Infinite-Scroll Ready**: Uses a debounced `MutationObserver` to convert dynamically loaded prices on React/Next.js apps and e-commerce feeds.
-- **Popup Quick Converter & Per-Site Pause**: Includes a bidirectional quick calculator (supporting `Lakh` and `Cr` inputs), per-domain pause button, right-click selection conversion, and optional toolbar conversion count badge.
+- **Auto-Detect Source → User-Selected Destination**:
+  - **Source (`Auto-detect`)**: Automatically recognizes 30+ currencies on webpages (`₹` / `Rs.` / `INR`, `€` / `EUR`, `£` / `GBP`, `¥` / `JPY` / `CNY`, `$` / `USD`, `CA$` / `CAD`, `A$` / `AUD`, `S$` / `SGD`, `CHF`, `AED`, `₩` / `KRW`, `R$` / `BRL`, `zł` / `PLN`, and more), using domain TLD and `<html lang>` hints to disambiguate bare `$`, `¥`, and `kr` symbols.
+  - **Destination (`Convert To` dropdown)**: Pick your preferred currency once in the popup — every foreign price converts automatically, while prices already in your chosen currency are left untouched. Switching destination currencies updates open tabs **live without reloading**.
+- **Regional Numbering & Magnitude Intelligence**:
+  - Indian digit grouping & units (`₹1,69,900.00`, `Rs. 12,500/-`, `₹14.85 Lakh`, `₹3.45 Cr`)
+  - European decimal-comma & thousand-dot grouping (`1.299,50 €`, `€29,99`)
+  - Universal multipliers (`K`, `M`, `B`, `Thousand`, `Million`, `Billion`) and zero-decimal currencies (`JPY`, `KRW`, `VND`, `IDR`)
+  - **Split-DOM E-Commerce Prices**: Supports split symbol/whole/fraction elements across global storefronts like Amazon (`.in`, `.com`, `.co.uk`, `.de`, `.ca`, `.co.jp`).
+- **Live Exchange Rates with 3-Provider Fallback**: Fetches full multi-currency rate tables (ExchangeRate-API, jsDelivr Currency-API, ECB Frankfurter) and caches them locally for instant zero-latency switching.
+- **3 Live Display Styles**:
+  1. **Badge** *(default)* — Shows a compact pill beside the original price (`₹999` `$11.55`)
+  2. **Replace** — Replaces source currency text inline (`$11.55`) with the original price on hover
+  3. **Hover** — Keeps page text untouched with a subtle dotted underline and hover conversion tooltip
+- **Any-to-Any Quick Converter & Per-Site Pause**: Includes a bidirectional multi-currency calculator in the popup, right-click text selection conversion, per-site pause toggle, and toolbar conversion counter.
 
 ## How to Install in Chrome
 
-1. Clone or download this repository (click **Code → Download ZIP** and unzip it).
+1. Clone or download this repository (or unzip `currencylens-extension.zip`).
 2. Open Google Chrome and navigate to `chrome://extensions/`.
 3. Toggle **Developer mode** ON in the top-right corner.
-4. Click **Load unpacked** in the top-left corner and select the `currencylens` repository folder (the folder containing `manifest.json`).
-5. *(Optional)* To test on the included `demo/indian-store-demo.html` file locally, click **Details** on CurrencyLens in `chrome://extensions/` and enable **Allow access to file URLs**, or visit any Indian site such as `amazon.in`, `flipkart.com`, or `makemytrip.com`.
+4. Click **Load unpacked** and select the `currencylens-extension` folder (containing `manifest.json`).
+5. Click the **CurrencyLens** toolbar icon and pick your **Convert To** currency.
 
 ## Running Unit Tests
 
 ```bash
 node --test tests/priceParser.test.js
 ```
-
-## Roadmap
-
-- [ ] **v2.0 — Universal Any-to-Any Currency Conversion**: Detect multiple source currencies (`$`, `€`, `£`, `¥`, `₹`, `CA$`, `A$`, ISO codes) on any page and convert into the user's chosen target currency.
