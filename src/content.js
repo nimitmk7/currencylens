@@ -1,8 +1,12 @@
 /**
  * CurrencyLens Content Script
- * Auto-detects prices in 30+ global currencies across text nodes and split e-commerce DOM elements,
- * converts foreign currencies into the user's chosen destination currency (`targetCurrency`),
- * skips prices already in `targetCurrency`, and updates live when the user switches destination currency.
+ * Website-agnostic DOM scanner & converter:
+ * - Auto-detects prices in 30+ global currencies across:
+ *   1. Single text nodes (e.g. "₹1,499", "€29,99", "$49.00/mo")
+ *   2. Split sibling elements & mixed element+text runs (e.g. <sup>₹</sup>1,499<small>.50</small>, <span>$</span><span>29</span><sup>99</sup>)
+ *   3. Nested compact price widgets (e.g. <div><div>₹</div><div>1,499</div></div>, e-commerce price components)
+ * - Skips 1x1px offscreen screen-reader duplicate spans (.sr-only, .visually-hidden, .a-offscreen) so badges aren't duplicated
+ * - Supports Badge, true in-place Replace (preserving native font size/weight/color), and Hover Tooltip modes live without reload.
  */
 (function () {
   'use strict';
@@ -26,6 +30,11 @@
     'IFRAME'
   ]);
 
+  const SR_ONLY_CLASS_RE = /\b(?:sr-only|visually-hidden|screen-reader-text|a-offscreen|u-visually-hidden)\b/i;
+  const FRACTION_HINT_RE = /(?:fraction|cents?|decimal|minor|paise|pence|sup)/i;
+  const WHOLE_NUM_RE =
+    /^((?:\d{1,3}(?:,\d{2,3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:[.,])?(?:\s*(Cr(?:ores?)?|Lakhs?|Lacs?|K|M|B|L)\b)?(?:\s*\/-)?$/i;
+
   let state = {
     settings: {
       enabled: true,
@@ -47,6 +56,7 @@
   let tooltipEl = null;
   let toastEl = null;
   let toastTimer = null;
+  let splitPairCounter = 0;
 
   function getPageContext() {
     return {
@@ -74,6 +84,39 @@
     return !paused.includes(host);
   }
 
+  /**
+   * Universal check for visually-hidden screen-reader-only duplicate spans across CSS frameworks
+   * (Tailwind .sr-only, Bootstrap/Shopify .visually-hidden, WordPress .screen-reader-text, Amazon .a-offscreen, or custom CSS).
+   */
+  function isScreenReaderOnlyElement(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (typeof el.className === 'string' && SR_ONLY_CLASS_RE.test(el.className)) {
+      return true;
+    }
+    try {
+      const cs = window.getComputedStyle(el);
+      if (!cs) return false;
+      if (cs.position === 'absolute' || cs.position === 'fixed') {
+        const w = Number.parseFloat(cs.width);
+        const h = Number.parseFloat(cs.height);
+        if (w <= 2 && h <= 2 && cs.overflow !== 'visible') {
+          return true;
+        }
+        const left = Number.parseFloat(cs.left);
+        const top = Number.parseFloat(cs.top);
+        if (left <= -999 || top <= -999) {
+          return true;
+        }
+      }
+      if (cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') {
+        return true;
+      }
+    } catch (_) {
+      // Ignore style read errors
+    }
+    return false;
+  }
+
   function isInsideIgnoredElement(node) {
     let curr = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     while (curr) {
@@ -83,6 +126,7 @@
         curr.dataset &&
         (curr.dataset.clProcessed ||
           curr.dataset.clSplitProcessed ||
+          curr.dataset.clSplitMember ||
           curr.dataset.clInjected)
       ) {
         return true;
@@ -90,9 +134,43 @@
       if (curr.id === 'cl-floating-tooltip' || curr.id === 'cl-selection-toast') {
         return true;
       }
+      if (isScreenReaderOnlyElement(curr)) {
+        return true;
+      }
       curr = curr.parentElement;
     }
     return false;
+  }
+
+  function cacheReferenceStyle(holderEl, refEl) {
+    if (!holderEl || !refEl || holderEl.dataset.clRefFontSize) return;
+    try {
+      const cs = window.getComputedStyle(refEl);
+      if (cs && cs.fontSize && Number.parseFloat(cs.fontSize) > 0) {
+        holderEl.dataset.clRefFontSize = cs.fontSize;
+        holderEl.dataset.clRefFontWeight = cs.fontWeight || '';
+        holderEl.dataset.clRefColor = cs.color || '';
+        holderEl.dataset.clRefLineHeight = cs.lineHeight || '';
+      }
+    } catch (_) {
+      // Ignore style read errors
+    }
+  }
+
+  function applyCachedReferenceStyle(targetEl, holderEl) {
+    if (!targetEl || !holderEl) return;
+    if (holderEl.dataset.clRefFontSize) {
+      targetEl.style.fontSize = holderEl.dataset.clRefFontSize;
+    }
+    if (holderEl.dataset.clRefFontWeight) {
+      targetEl.style.fontWeight = holderEl.dataset.clRefFontWeight;
+    }
+    if (holderEl.dataset.clRefColor) {
+      targetEl.style.color = holderEl.dataset.clRefColor;
+    }
+    if (holderEl.dataset.clRefLineHeight) {
+      targetEl.style.lineHeight = holderEl.dataset.clRefLineHeight;
+    }
   }
 
   function buildConversionDetails(sourceAmount, sourceCurrency) {
@@ -124,9 +202,7 @@
   }
 
   /**
-   * Create a wrapper span for a detected currency price match.
-   * Even if sourceCurrency === targetCurrency right now, wrapping allows instant live conversion
-   * if the user later changes their targetCurrency in the popup without reloading!
+   * Single text-node wrapper creation & rendering
    */
   function createPriceWrapper(rawText, amount, sourceCurrency) {
     const wrap = document.createElement('span');
@@ -152,13 +228,7 @@
     delete wrap.dataset.clTooltipPrimary;
     delete wrap.dataset.clTooltipSecondary;
 
-    if (!Number.isFinite(amount) || amount <= 0 || !sourceCurrency) {
-      wrap.textContent = rawText;
-      return;
-    }
-
-    // Skip converting if detected source currency is already the user's chosen target currency
-    if (sourceCurrency === targetCurrency) {
+    if (!Number.isFinite(amount) || amount <= 0 || !sourceCurrency || sourceCurrency === targetCurrency) {
       wrap.textContent = rawText;
       return;
     }
@@ -187,85 +257,412 @@
   }
 
   /**
-   * Handle split-element prices commonly used on e-commerce websites globally
-   * e.g. Amazon (.in, .com, .co.uk, .de, .ca, .co.jp):
-   * <span class="a-price"><span class="a-price-symbol">₹</span><span class="a-price-whole">1,499</span><span class="a-price-fraction">00</span></span>
+   * Helpers for universal split-DOM price detection across any website
    */
-  function processSplitPriceContainers(root) {
+  function getVisibleTextWithoutSrOnly(node) {
+    if (!node) return '';
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.nodeValue || '';
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    if (IGNORED_TAGS.has(node.tagName)) return '';
+    if (node.dataset && node.dataset.clInjected) return '';
+    if (isScreenReaderOnlyElement(node)) return '';
+
+    let out = '';
+    for (const child of node.childNodes) {
+      out += getVisibleTextWithoutSrOnly(child);
+    }
+    return out;
+  }
+
+  function looksLikeFractionalCentsNode(fracNode, wholeRefEl, hadExplicitDecimalSep) {
+    if (!fracNode) return false;
+    const raw = getVisibleTextWithoutSrOnly(fracNode).trim();
+    if (/^[.,]\d{1,2}$/.test(raw)) return true;
+    if (!/^\d{2}$/.test(raw)) return false;
+    if (hadExplicitDecimalSep) return true;
+
+    if (fracNode.nodeType === Node.ELEMENT_NODE) {
+      if (fracNode.tagName === 'SUP' || fracNode.tagName === 'SMALL') return true;
+      if (typeof fracNode.className === 'string' && FRACTION_HINT_RE.test(fracNode.className)) {
+        return true;
+      }
+      try {
+        const fracStyle = window.getComputedStyle(fracNode);
+        const wholeStyle = wholeRefEl ? window.getComputedStyle(wholeRefEl) : null;
+        if (fracStyle) {
+          if (fracStyle.verticalAlign === 'super' || fracStyle.verticalAlign === 'top') {
+            return true;
+          }
+          if (wholeStyle) {
+            const fsFrac = Number.parseFloat(fracStyle.fontSize);
+            const fsWhole = Number.parseFloat(wholeStyle.fontSize);
+            if (fsFrac > 0 && fsWhole > 0 && fsFrac < fsWhole * 0.86) {
+              return true;
+            }
+          }
+        }
+      } catch (_) {
+        // Ignore style checks
+      }
+    }
+    return false;
+  }
+
+  function ensureElementNode(node) {
+    if (node.nodeType === Node.ELEMENT_NODE) return node;
+    const span = document.createElement('span');
+    span.dataset.clRawTextWrap = '1';
+    span.textContent = node.nodeValue || '';
+    if (node.parentNode) {
+      node.parentNode.replaceChild(span, node);
+    }
+    return span;
+  }
+
+  /**
+   * Find the descendant element displaying the main price digits so Replace mode inherits its exact typography.
+   */
+  function findPrimaryDigitElement(containerEl) {
+    let bestEl = containerEl;
+    let bestFontSize = 0;
+    const descendants = containerEl.querySelectorAll('*');
+    for (const el of descendants) {
+      if (isScreenReaderOnlyElement(el)) continue;
+      const txt = (el.textContent || '').trim();
+      if (!/\d/.test(txt)) continue;
+      // Prefer leaf-most digit element with largest font size
+      try {
+        const fs = Number.parseFloat(window.getComputedStyle(el).fontSize) || 0;
+        if (fs >= bestFontSize) {
+          bestFontSize = fs;
+          bestEl = el;
+        }
+      } catch (_) {
+        bestEl = el;
+      }
+    }
+    return bestEl;
+  }
+
+  /**
+   * Pass 1: Contiguous sibling runs inside any parent element across ALL websites.
+   * Handles:
+   * - <span>₹</span><span>249</span>
+   * - <div><sup>$</sup>49<small>.99</small> <span>/ month</span></div>
+   * - <div><span>1.299</span><sup>50</sup><span>€</span></div>
+   */
+  function processContiguousSiblingPriceRuns(root) {
     if (!root || !root.querySelectorAll) return;
     const context = getPageContext();
 
-    // 1. Amazon-style .a-price containers across global storefronts
-    const amazonPrices = root.querySelectorAll('.a-price:not([data-cl-split-processed])');
-    for (const priceEl of amazonPrices) {
-      if (isInsideIgnoredElement(priceEl)) continue;
-      const symbolEl = priceEl.querySelector('.a-price-symbol');
-      const wholeEl = priceEl.querySelector('.a-price-whole');
-      if (!symbolEl || !wholeEl) continue;
+    const parents = [root, ...root.querySelectorAll('*')];
+    for (const parent of parents) {
+      if (!parent || !parent.childNodes || parent.childNodes.length < 2) continue;
+      if (IGNORED_TAGS.has(parent.tagName) || isInsideIgnoredElement(parent)) continue;
 
-      const sym = (symbolEl.textContent || '').trim();
-      const detectedCurrency = Parser.resolveCurrencyToken(sym, context);
-      if (!detectedCurrency) continue;
+      // Build list of meaningful child items (non-empty text nodes & visible non-ignored elements)
+      const items = [];
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const t = (child.nodeValue || '').trim();
+          if (t) items.push({ node: child, text: t });
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          if (
+            IGNORED_TAGS.has(child.tagName) ||
+            (child.dataset &&
+              (child.dataset.clProcessed ||
+                child.dataset.clSplitProcessed ||
+                child.dataset.clSplitMember ||
+                child.dataset.clInjected)) ||
+            isScreenReaderOnlyElement(child)
+          ) {
+            continue;
+          }
+          const t = getVisibleTextWithoutSrOnly(child).trim();
+          if (t) items.push({ node: child, text: t });
+        }
+      }
 
-      const wholeClean = (wholeEl.textContent || '').replace(/[^\d.,]/g, '').replace(/[.,]$/, '');
-      const fractionEl = priceEl.querySelector('.a-price-fraction');
-      const fractionClean = fractionEl ? (fractionEl.textContent || '').replace(/\D/g, '') : '';
-      const combinedNum = fractionClean ? `${wholeClean}.${fractionClean}` : wholeClean;
-      const amount = Parser.parseLocalizedAmount(combinedNum, '');
+      if (items.length < 2) continue;
 
-      if (Number.isFinite(amount) && amount > 0) {
-        attachSplitPriceBadge(priceEl, amount, detectedCurrency);
+      let i = 0;
+      while (i < items.length - 1) {
+        const first = items[i];
+        const second = items[i + 1];
+
+        // Case A: Prefix currency node followed by number node
+        // (Only trigger when first node is purely a currency token, not already a full price)
+        const prefixCurrency =
+          first.text.length <= 5 && !/\d/.test(first.text)
+            ? Parser.resolveCurrencyToken(first.text, context)
+            : null;
+
+        if (prefixCurrency) {
+          const numMatch = second.text.match(WHOLE_NUM_RE);
+          if (numMatch) {
+            const hadTrailingSep = /[.,]$/.test(second.text.trim());
+            const numClean = numMatch[1];
+            const unitPart = numMatch[2] || '';
+            let amount = Parser.parseLocalizedAmount(numClean, unitPart);
+
+            if (Number.isFinite(amount) && amount > 0) {
+              const runNodes = [first.node, second.node];
+              let consumed = 2;
+              const wholeRefEl =
+                second.node.nodeType === Node.ELEMENT_NODE ? second.node : parent;
+
+              // Check optional explicit decimal separator node (e.g. <span>.</span>) + fraction node
+              if (
+                !unitPart &&
+                i + 3 < items.length &&
+                /^[.,]$/.test(items[i + 2].text) &&
+                /^\d{1,2}$/.test(items[i + 3].text)
+              ) {
+                const wholeDigits = numClean.replace(/\D/g, '');
+                amount = Number.parseFloat(`${wholeDigits}.${items[i + 3].text}`);
+                runNodes.push(items[i + 2].node, items[i + 3].node);
+                consumed = 4;
+              } else if (
+                !unitPart &&
+                i + 2 < items.length &&
+                looksLikeFractionalCentsNode(items[i + 2].node, wholeRefEl, hadTrailingSep)
+              ) {
+                const fracDigits = items[i + 2].text.replace(/\D/g, '');
+                const wholeDigits = hadTrailingSep
+                  ? numClean.replace(/\D/g, '')
+                  : null;
+                if (wholeDigits) {
+                  amount = Number.parseFloat(`${wholeDigits}.${fracDigits}`);
+                } else if (!/[.,]\d{1,2}$/.test(numClean)) {
+                  amount += Number.parseFloat(`0.${fracDigits}`);
+                }
+                runNodes.push(items[i + 2].node);
+                consumed = 3;
+              }
+
+              // Check optional unit word node right after number (e.g. <span>₹</span><span>14.85</span><span>Lakh</span>)
+              if (
+                !unitPart &&
+                i + consumed < items.length &&
+                /^(?:Cr(?:ores?)?|Lakhs?|Lacs?|Thousands?|Millions?|Billions?)$/i.test(
+                  items[i + consumed].text
+                )
+              ) {
+                amount = Parser.parseLocalizedAmount(String(amount), items[i + consumed].text);
+                runNodes.push(items[i + consumed].node);
+                consumed += 1;
+              }
+
+              registerSplitRun(runNodes, second.node, amount, prefixCurrency, parent);
+              i += consumed;
+              continue;
+            }
+          }
+        }
+
+        // Case B: Combined symbol+whole node followed by superscript/fractional cents node
+        // (e.g. <span>$49</span><sup>99</sup> or <span>€29,</span><sup>95</sup> on Shopify/SaaS/retail sites)
+        const firstWholeRef = first.node.nodeType === Node.ELEMENT_NODE ? first.node : parent;
+        const firstHadSep = /[.,]$/.test(first.text);
+        const firstStripped = first.text.replace(/[.,]$/, '');
+        if (
+          !/[.,]\d{1,2}$/.test(firstStripped) &&
+          looksLikeFractionalCentsNode(second.node, firstWholeRef, firstHadSep)
+        ) {
+          const singleMatches = Parser.findCurrencyPrices(firstStripped, context);
+          if (
+            singleMatches.length === 1 &&
+            singleMatches[0].index === 0 &&
+            singleMatches[0].endIndex === firstStripped.length
+          ) {
+            const fracDigits = second.text.replace(/\D/g, '');
+            const combinedAmount =
+              singleMatches[0].amount + (fracDigits ? Number.parseFloat(`0.${fracDigits}`) : 0);
+            registerSplitRun(
+              [first.node, second.node],
+              first.node,
+              combinedAmount,
+              singleMatches[0].currency,
+              parent
+            );
+            i += 2;
+            continue;
+          }
+        }
+
+        // Case C: Number node followed by suffix currency node (e.g. <span>1.299,50</span><span>€</span>)
+        const numFirstMatch = first.text.match(WHOLE_NUM_RE);
+        if (numFirstMatch) {
+          let cursor = i + 1;
+          let amount = Parser.parseLocalizedAmount(numFirstMatch[1], numFirstMatch[2] || '');
+          const hadTrailingSep = /[.,]$/.test(first.text.trim());
+          const runNodes = [first.node];
+          const wholeRefEl = first.node.nodeType === Node.ELEMENT_NODE ? first.node : parent;
+
+          if (
+            cursor < items.length - 1 &&
+            looksLikeFractionalCentsNode(items[cursor].node, wholeRefEl, hadTrailingSep)
+          ) {
+            const fracDigits = items[cursor].text.replace(/\D/g, '');
+            if (hadTrailingSep) {
+              amount = Number.parseFloat(`${numFirstMatch[1].replace(/\D/g, '')}.${fracDigits}`);
+            } else if (!/[.,]\d{1,2}$/.test(numFirstMatch[1])) {
+              amount += Number.parseFloat(`0.${fracDigits}`);
+            }
+            runNodes.push(items[cursor].node);
+            cursor += 1;
+          }
+
+          if (cursor < items.length) {
+            const suffixCand = items[cursor];
+            const suffixCurrency =
+              suffixCand.text.length <= 5 && !/\d/.test(suffixCand.text)
+                ? Parser.resolveCurrencyToken(suffixCand.text, context)
+                : null;
+            if (suffixCurrency && Number.isFinite(amount) && amount > 0) {
+              runNodes.push(suffixCand.node);
+              registerSplitRun(runNodes, first.node, amount, suffixCurrency, parent);
+              i = cursor + 1;
+              continue;
+            }
+          }
+        }
+
+        i += 1;
+      }
+    }
+  }
+
+  function registerSplitRun(runNodes, digitNode, amount, detectedCurrency, fallbackStyleEl) {
+    const elementNodes = runNodes.map((n) => ensureElementNode(n));
+    const digitIndex = runNodes.indexOf(digitNode);
+    const rawRefEl =
+      (digitIndex >= 0 ? elementNodes[digitIndex] : null) || fallbackStyleEl || elementNodes[0];
+    const styleRefEl =
+      rawRefEl && rawRefEl.childElementCount > 0 ? findPrimaryDigitElement(rawRefEl) : rawRefEl;
+
+    const anchorEl = elementNodes[elementNodes.length - 1];
+    const pairId = String(++splitPairCounter);
+
+    for (const el of elementNodes) {
+      if (el !== anchorEl) {
+        el.dataset.clSplitMember = pairId;
+        el.dataset.clProcessed = '1';
       }
     }
 
-    // 2. Generic split currency symbol elements followed immediately by a numeric sibling element
-    const candidates = root.querySelectorAll('span, sup, div, b, strong');
-    for (const symNode of candidates) {
-      if (symNode.childElementCount > 0) continue;
-      const txt = (symNode.textContent || '').trim();
-      if (!txt || txt.length > 4) continue;
+    cacheReferenceStyle(anchorEl, styleRefEl);
+    anchorEl.dataset.clSplitKind = 'pair';
+    anchorEl.dataset.clPairId = pairId;
+    attachSplitPriceBadge(anchorEl, amount, detectedCurrency);
+  }
 
-      const detectedCurrency = Parser.resolveCurrencyToken(txt, context);
-      if (!detectedCurrency) continue;
+  /**
+   * Pass 2: Deeply nested compact price widgets (e.g. <div><div><span>₹</span></div><div><span>1,499</span></div></div>)
+   * where symbol and digits are not direct siblings of the same parent, yet a small widget container's combined
+   * visible text forms a single clean currency price.
+   */
+  function processNestedCompactPriceWidgets(root) {
+    if (!root || !root.querySelectorAll) return;
+    const context = getPageContext();
 
-      const parent = symNode.parentElement;
-      if (!parent || parent.dataset.clSplitProcessed || isInsideIgnoredElement(parent)) continue;
+    const allElements = Array.from(root.querySelectorAll('span, div, p, strong, b, ins, del, a'));
+    // Process bottom-up (innermost elements first) so we always attach to the tightest price container
+    for (let idx = allElements.length - 1; idx >= 0; idx--) {
+      const el = allElements[idx];
+      if (IGNORED_TAGS.has(el.tagName) || isInsideIgnoredElement(el)) continue;
+      if (el.childElementCount === 0 || el.childElementCount > 8) continue;
+      if (
+        el.querySelector(
+          '[data-cl-processed], [data-cl-split-processed], [data-cl-split-member], [data-cl-injected]'
+        )
+      ) {
+        continue;
+      }
 
-      const next = symNode.nextElementSibling;
-      if (!next || next.dataset.clInjected) continue;
+      const visibleText = getVisibleTextWithoutSrOnly(el).replace(/\s+/g, ' ').trim();
+      if (!visibleText || visibleText.length < 2 || visibleText.length > 28) continue;
+      if (!Parser.mightContainCurrency(visibleText)) continue;
 
-      const nextText = (next.textContent || '').trim();
-      const numMatch = nextText.match(
-        /^((?:\d{1,3}(?:,\d{2,3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:\s*(Cr(?:ores?)?|Lakhs?|Lacs?|K|M|B|L)\b)?(?:\s*\/-)?$/i
+      // Skip if any single descendant text node already matches as a self-contained price
+      let hasSelfContainedTextNode = false;
+      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let tn;
+      while ((tn = tw.nextNode())) {
+        if (tn.parentElement && isScreenReaderOnlyElement(tn.parentElement)) continue;
+        if (Parser.findCurrencyPrices(tn.nodeValue || '', context).length > 0) {
+          hasSelfContainedTextNode = true;
+          break;
+        }
+      }
+      if (hasSelfContainedTextNode) continue;
+
+      const matches = Parser.findCurrencyPrices(visibleText, context);
+      if (matches.length !== 1) continue;
+
+      const m = matches[0];
+      // Ensure the entire widget text is strictly that price (no extra unrelated words)
+      if (m.index !== 0 || m.endIndex !== visibleText.length) continue;
+
+      const digitRef = findPrimaryDigitElement(el);
+      cacheReferenceStyle(el, digitRef);
+      el.dataset.clSplitKind = 'container';
+      attachSplitPriceBadge(el, m.amount, m.currency);
+    }
+  }
+
+  function attachSplitPriceBadge(anchorEl, amount, sourceCurrency) {
+    anchorEl.dataset.clSplitProcessed = '1';
+    anchorEl.dataset.clAmount = String(amount);
+    anchorEl.dataset.clCurrency = sourceCurrency;
+    renderSplitContainer(anchorEl);
+  }
+
+  function getPairMembers(pairId, anchorEl) {
+    const scope = (anchorEl && anchorEl.parentElement) || document;
+    const members = Array.from(
+      scope.querySelectorAll(`:scope > [data-cl-split-member="${pairId}"]`)
+    );
+    if (anchorEl) members.push(anchorEl);
+    return members;
+  }
+
+  function clearSplitVisualState(anchorEl) {
+    const kind = anchorEl.dataset.clSplitKind || 'container';
+    if (kind === 'pair') {
+      const pairId = anchorEl.dataset.clPairId;
+      const scope = anchorEl.parentElement || document;
+      const existingAddon = scope.querySelector(
+        `:scope > .cl-split-addon[data-cl-for-pair="${pairId}"]`
       );
-      if (!numMatch) continue;
-
-      const amount = Parser.parseLocalizedAmount(numMatch[1], numMatch[2] || '');
-      if (Number.isFinite(amount) && amount > 0) {
-        attachSplitPriceBadge(parent, amount, detectedCurrency);
+      if (existingAddon) existingAddon.remove();
+      for (const el of getPairMembers(pairId, anchorEl)) {
+        el.classList.remove('cl-split-part-hidden', 'cl-price-tooltip-target');
+        if (el !== anchorEl) {
+          delete el.dataset.clTooltipPrimary;
+          delete el.dataset.clTooltipSecondary;
+        }
       }
+    } else {
+      const existingAddon = anchorEl.querySelector(':scope > .cl-split-addon');
+      if (existingAddon) existingAddon.remove();
+      anchorEl.classList.remove('cl-split-replace-container', 'cl-price-tooltip-target');
     }
+    delete anchorEl.dataset.clActiveConversion;
+    delete anchorEl.dataset.clTooltipPrimary;
+    delete anchorEl.dataset.clTooltipSecondary;
   }
 
-  function attachSplitPriceBadge(containerEl, amount, sourceCurrency) {
-    containerEl.dataset.clSplitProcessed = '1';
-    containerEl.dataset.clAmount = String(amount);
-    containerEl.dataset.clCurrency = sourceCurrency;
-    renderSplitContainer(containerEl);
-  }
-
-  function renderSplitContainer(containerEl) {
-    const amount = Number.parseFloat(containerEl.dataset.clAmount);
-    const sourceCurrency = containerEl.dataset.clCurrency;
+  function renderSplitContainer(anchorEl) {
+    const amount = Number.parseFloat(anchorEl.dataset.clAmount);
+    const sourceCurrency = anchorEl.dataset.clCurrency;
     const targetCurrency = getTargetCurrency();
+    const kind = anchorEl.dataset.clSplitKind || 'container';
+    const pairId = anchorEl.dataset.clPairId || '';
 
-    const existingBadge = containerEl.querySelector(':scope > .cl-split-addon');
-    if (existingBadge) existingBadge.remove();
-
-    containerEl.classList.remove('cl-price-tooltip-target');
-    delete containerEl.dataset.clActiveConversion;
-    delete containerEl.dataset.clTooltipPrimary;
-    delete containerEl.dataset.clTooltipSecondary;
+    clearSplitVisualState(anchorEl);
 
     if (!Number.isFinite(amount) || amount <= 0 || !sourceCurrency || sourceCurrency === targetCurrency) {
       return;
@@ -273,27 +670,58 @@
 
     const info = buildConversionDetails(amount, sourceCurrency);
     const mode = (state.settings && state.settings.displayMode) || 'badge';
+    const tooltipPrimary = `${info.sourceFormatted} (${sourceCurrency}) = ${info.targetExact} ${targetCurrency}`;
 
-    containerEl.dataset.clActiveConversion = '1';
-    containerEl.dataset.clTooltipPrimary = `${info.sourceFormatted} (${sourceCurrency}) = ${info.targetExact} ${targetCurrency}`;
-    containerEl.dataset.clTooltipSecondary = info.rateLabel;
+    anchorEl.dataset.clActiveConversion = '1';
+    anchorEl.dataset.clTooltipPrimary = tooltipPrimary;
+    anchorEl.dataset.clTooltipSecondary = info.rateLabel;
 
     if (mode === 'tooltip') {
-      containerEl.classList.add('cl-price-tooltip-target');
+      if (kind === 'pair') {
+        for (const el of getPairMembers(pairId, anchorEl)) {
+          el.classList.add('cl-price-tooltip-target');
+          el.dataset.clTooltipPrimary = tooltipPrimary;
+          el.dataset.clTooltipSecondary = info.rateLabel;
+        }
+      } else {
+        anchorEl.classList.add('cl-price-tooltip-target');
+      }
       return;
     }
 
-    const badge = document.createElement('span');
-    badge.className = 'cl-price-badge cl-split-addon';
-    badge.dataset.clInjected = '1';
-    badge.dataset.clTooltipPrimary = containerEl.dataset.clTooltipPrimary;
-    badge.dataset.clTooltipSecondary = info.rateLabel;
-    badge.textContent = mode === 'replace' ? `≈ ${info.targetDisplay}` : info.targetDisplay;
-    containerEl.appendChild(badge);
+    const addon = document.createElement('span');
+    addon.dataset.clInjected = '1';
+    addon.dataset.clTooltipPrimary = tooltipPrimary;
+    addon.dataset.clTooltipSecondary = info.rateLabel;
+    if (kind === 'pair') {
+      addon.dataset.clForPair = pairId;
+    }
+
+    if (mode === 'replace') {
+      if (kind === 'pair') {
+        for (const el of getPairMembers(pairId, anchorEl)) {
+          el.classList.add('cl-split-part-hidden');
+        }
+      } else {
+        anchorEl.classList.add('cl-split-replace-container');
+      }
+      addon.className = 'cl-price-replaced cl-split-addon';
+      addon.textContent = info.targetDisplay;
+      applyCachedReferenceStyle(addon, anchorEl);
+    } else {
+      addon.className = 'cl-price-badge cl-split-addon';
+      addon.textContent = info.targetDisplay;
+    }
+
+    if (kind === 'pair') {
+      anchorEl.insertAdjacentElement('afterend', addon);
+    } else {
+      anchorEl.appendChild(addon);
+    }
   }
 
   /**
-   * Walk text nodes inside a root element and auto-detect currency prices.
+   * Pass 3: Walk standalone text nodes inside a root element and auto-detect currency prices.
    */
   function processTextNodes(root) {
     if (!root) return;
@@ -350,7 +778,7 @@
 
     if (root.nodeType === Node.TEXT_NODE) {
       if (root.parentElement) {
-        processTextNodes(root.parentElement);
+        scanRoot(root.parentElement);
       }
       return;
     }
@@ -358,7 +786,8 @@
     if (root.nodeType === Node.ELEMENT_NODE || root.nodeType === Node.DOCUMENT_NODE) {
       const target = root.nodeType === Node.DOCUMENT_NODE ? root.body : root;
       if (!target) return;
-      processSplitPriceContainers(target);
+      processContiguousSiblingPriceRuns(target);
+      processNestedCompactPriceWidgets(target);
       processTextNodes(target);
     }
   }
@@ -428,15 +857,36 @@
 
       const splits = document.querySelectorAll('[data-cl-split-processed]');
       for (const splitEl of splits) {
-        const addon = splitEl.querySelector(':scope > .cl-split-addon');
-        if (addon) addon.remove();
-        splitEl.classList.remove('cl-price-tooltip-target');
+        clearSplitVisualState(splitEl);
         delete splitEl.dataset.clSplitProcessed;
+        delete splitEl.dataset.clSplitKind;
+        delete splitEl.dataset.clPairId;
         delete splitEl.dataset.clAmount;
         delete splitEl.dataset.clCurrency;
-        delete splitEl.dataset.clActiveConversion;
-        delete splitEl.dataset.clTooltipPrimary;
-        delete splitEl.dataset.clTooltipSecondary;
+        delete splitEl.dataset.clRefFontSize;
+        delete splitEl.dataset.clRefFontWeight;
+        delete splitEl.dataset.clRefColor;
+        delete splitEl.dataset.clRefLineHeight;
+      }
+
+      const members = document.querySelectorAll('[data-cl-split-member]');
+      for (const mem of members) {
+        mem.classList.remove('cl-split-part-hidden', 'cl-price-tooltip-target');
+        delete mem.dataset.clSplitMember;
+        delete mem.dataset.clProcessed;
+        delete mem.dataset.clTooltipPrimary;
+        delete mem.dataset.clTooltipSecondary;
+      }
+
+      // Unwrap any raw text nodes that were wrapped for split-run hiding
+      const rawWraps = document.querySelectorAll('span[data-cl-raw-text-wrap]');
+      for (const rw of rawWraps) {
+        const tn = document.createTextNode(rw.textContent || '');
+        if (rw.parentNode) {
+          const p = rw.parentNode;
+          p.replaceChild(tn, rw);
+          p.normalize();
+        }
       }
 
       hideTooltip();
@@ -475,7 +925,6 @@
         chrome.runtime.sendMessage({ type: 'REPORT_CONVERSION_COUNT', count }).catch(() => {});
       }
     } catch (_) {
-      // Extension context invalidated after reload; stop observer cleanly
       if (observer) observer.disconnect();
     }
   }
@@ -490,7 +939,10 @@
               if (
                 node.nodeType === Node.ELEMENT_NODE &&
                 node.dataset &&
-                (node.dataset.clProcessed || node.dataset.clInjected)
+                (node.dataset.clProcessed ||
+                  node.dataset.clSplitProcessed ||
+                  node.dataset.clInjected ||
+                  node.dataset.clRawTextWrap)
               ) {
                 continue;
               }

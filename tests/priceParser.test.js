@@ -49,13 +49,15 @@ test('auto-detects mixed global currencies on the same page', () => {
 });
 
 test('parses European thousand-dot and decimal-comma formats accurately', () => {
-  const text = 'Sofa 1.299,50 € and lamp €29,99 in Berlin.';
+  const text = 'Sofa 1.299,50 €, laptop 1.299 €, and lamp €29,99 in Berlin.';
   const matches = Parser.findCurrencyPrices(text, { hostname: 'shop.de' });
-  assert.equal(matches.length, 2);
+  assert.equal(matches.length, 3);
   assert.equal(matches[0].currency, 'EUR');
   assert.equal(matches[0].amount, 1299.5);
   assert.equal(matches[1].currency, 'EUR');
-  assert.equal(matches[1].amount, 29.99);
+  assert.equal(matches[1].amount, 1299);
+  assert.equal(matches[2].currency, 'EUR');
+  assert.equal(matches[2].amount, 29.99);
 });
 
 test('disambiguates bare $, ¥, and kr symbols using page hostname / lang hints', () => {

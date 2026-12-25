@@ -307,9 +307,9 @@
         s = s.replace(/,/g, '');
       }
     } else if (hasDot) {
-      // Check if multiple dots ("1.299.000" European thousands)
+      // Multiple dots ("1.299.000") or single European thousands dot ("1.299" without magnitude unit)
       const parts = s.split('.');
-      if (parts.length > 2) {
+      if (parts.length > 2 || (!unitStr && parts.length === 2 && parts[1].length === 3)) {
         s = s.replace(/\./g, '');
       }
     }
