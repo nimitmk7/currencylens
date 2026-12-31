@@ -107,3 +107,68 @@ test('avoids false positives on English words ending in "rs" and standalone L wo
   assert.equal(matches[0].amount, 499);
   assert.equal(matches[0].raw, '₹499');
 });
+
+test('detects shared-currency prefix price ranges (e.g. ₹500-1000, Rs. 500 to 1,500, €20–40)', () => {
+  const filter1 = Parser.findCurrencyPrices('₹500-1000 (28,297)');
+  assert.equal(filter1.length, 1);
+  assert.equal(filter1[0].isRange, true);
+  assert.equal(filter1[0].currency, 'INR');
+  assert.equal(filter1[0].amount, 500);
+  assert.equal(filter1[0].rangeEndAmount, 1000);
+  assert.equal(filter1[0].rangeSeparator, '-');
+  assert.equal(filter1[0].raw, '₹500-1000');
+
+  const multi = Parser.findCurrencyPrices('Rs. 500 to 1,500/- and €20–40 and ¥1,000〜2,000');
+  assert.equal(multi.length, 3);
+  assert.deepEqual(
+    multi.map((m) => [m.currency, m.amount, m.rangeEndAmount]),
+    [
+      ['INR', 500, 1500],
+      ['EUR', 20, 40],
+      ['JPY', 1000, 2000]
+    ]
+  );
+});
+
+test('applies shared magnitude unit across price ranges (e.g. ₹10 - 15 Lakh, ₹1.2 - 2.5 Cr)', () => {
+  const matches = Parser.findCurrencyPrices('Budget ₹10 - 15 Lakh or luxury ₹1.2 - 2.5 Cr');
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].isRange, true);
+  assert.equal(matches[0].amount, 1000000);
+  assert.equal(matches[0].rangeEndAmount, 1500000);
+  assert.equal(matches[1].isRange, true);
+  assert.equal(matches[1].amount, 12000000);
+  assert.equal(matches[1].rangeEndAmount, 25000000);
+});
+
+test('detects shared-currency suffix price ranges (e.g. 500-1000 INR, 20 - 40 €)', () => {
+  const matches = Parser.findCurrencyPrices('Range: 500-1000 INR or 20 - 40 €');
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].isRange, true);
+  assert.equal(matches[0].currency, 'INR');
+  assert.equal(matches[0].amount, 500);
+  assert.equal(matches[0].rangeEndAmount, 1000);
+  assert.equal(matches[1].isRange, true);
+  assert.equal(matches[1].currency, 'EUR');
+  assert.equal(matches[1].amount, 20);
+  assert.equal(matches[1].rangeEndAmount, 40);
+});
+
+test('does not falsely merge discounts, percentages, or non-price counts into ranges', () => {
+  const pct = Parser.findCurrencyPrices('₹500 - 20% off');
+  assert.equal(pct.length, 1);
+  assert.equal(pct[0].isRange, undefined);
+  assert.equal(pct[0].amount, 500);
+
+  const days = Parser.findCurrencyPrices('₹1,499 - 7 days trial');
+  assert.equal(days.length, 1);
+  assert.equal(days[0].isRange, undefined);
+  assert.equal(days[0].amount, 1499);
+
+  // Dual-symbol range still matches both sides independently
+  const dual = Parser.findCurrencyPrices('₹500 - ₹1,000');
+  assert.equal(dual.length, 2);
+  assert.equal(dual[0].amount, 500);
+  assert.equal(dual[1].amount, 1000);
+});
+

@@ -328,8 +328,19 @@
     return base * multiplier;
   }
 
+  const RANGE_CONTINUATION_REGEX = new RegExp(
+    `^(\\s*(?:[-–—~〜]|\\bto\\b)\\s*)(${NUM_PATTERN})(${UNIT_PATTERN})?(?:\\s*\\/-)?(?![\\d.,]|\\s*%|\\s*(?:days?|hrs?|hours?|mins?|minutes?|months?|yrs?|years?|items?|packs?|pcs|pieces?|off)\\b)`,
+    'i'
+  );
+
+  const RANGE_PREFIX_REGEX = new RegExp(
+    `(?<![₹€£¥₩₱฿₫₪₺$\\w.,])(${NUM_PATTERN})(${UNIT_PATTERN})?(\\s*(?:[-–—~〜]|\\bto\\b)\\s*)$`,
+    'i'
+  );
+
   /**
-   * Find all currency price mentions in a string and auto-detect each match's source currency.
+   * Find all currency price mentions (including shared-currency ranges like "₹500-1000", "₹10 - 15 Lakh", or "500-1000 INR")
+   * and auto-detect each match's source currency.
    */
   function findCurrencyPrices(text, context = {}) {
     if (!mightContainCurrency(text)) return [];
@@ -340,17 +351,16 @@
 
     while ((match = regex.exec(text)) !== null) {
       const fullMatch = match[0];
+      const isPrefixMatch = Boolean(match[1]);
       let currencyToken;
       let numPart;
       let unitPart;
 
-      if (match[1]) {
-        // Prefix match
+      if (isPrefixMatch) {
         currencyToken = match[1];
         numPart = match[2];
         unitPart = match[3] || '';
       } else {
-        // Suffix match
         numPart = match[4];
         unitPart = match[5] || '';
         currencyToken = match[6];
@@ -364,16 +374,76 @@
       const currency = resolveCurrencyToken(currencyToken, context);
       if (!currency) continue;
 
-      const amount = parseLocalizedAmount(numPart, unitPart);
-      if (Number.isFinite(amount) && amount > 0) {
-        matches.push({
-          raw: fullMatch,
-          index: match.index,
-          endIndex: match.index + fullMatch.length,
-          currency,
-          amount
-        });
+      let amount = parseLocalizedAmount(numPart, unitPart);
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+
+      let startIdx = match.index;
+      let endIdx = match.index + fullMatch.length;
+      let isRange = false;
+      let rangeEndAmount = null;
+      let rangeSeparator = null;
+
+      if (isPrefixMatch) {
+        // Check for shared-currency range continuation: e.g. "₹500-1000", "₹10 - 15 Lakh", "$50 to 100"
+        const trailing = text.slice(endIdx);
+        const cont = RANGE_CONTINUATION_REGEX.exec(trailing);
+        if (cont) {
+          const sep = cont[1];
+          const upperNum = cont[2];
+          const upperUnit = cont[3] || '';
+          const effectiveLowerUnit = unitPart || upperUnit;
+          const lowerVal = parseLocalizedAmount(numPart, effectiveLowerUnit);
+          const upperVal = parseLocalizedAmount(upperNum, upperUnit);
+
+          if (
+            Number.isFinite(lowerVal) &&
+            Number.isFinite(upperVal) &&
+            lowerVal > 0 &&
+            upperVal >= lowerVal
+          ) {
+            amount = lowerVal;
+            rangeEndAmount = upperVal;
+            rangeSeparator = sep;
+            isRange = true;
+            endIdx += cont[0].length;
+            regex.lastIndex = endIdx;
+          }
+        }
+      } else {
+        // Check for shared-currency suffix range: e.g. "500-1000 INR", "20 - 40 €", "10 - 15 Lakh INR"
+        const prevEnd = matches.length > 0 ? matches[matches.length - 1].endIndex : 0;
+        const leading = text.slice(prevEnd, startIdx);
+        const pref = RANGE_PREFIX_REGEX.exec(leading);
+        if (pref) {
+          const lowerNum = pref[1];
+          const lowerUnit = pref[2] || '';
+          const sep = pref[3];
+          const effectiveLowerUnit = lowerUnit || unitPart;
+          const lowerVal = parseLocalizedAmount(lowerNum, effectiveLowerUnit);
+
+          if (Number.isFinite(lowerVal) && lowerVal > 0 && amount >= lowerVal) {
+            rangeEndAmount = amount;
+            amount = lowerVal;
+            rangeSeparator = sep;
+            isRange = true;
+            startIdx = prevEnd + pref.index;
+          }
+        }
       }
+
+      const item = {
+        raw: text.slice(startIdx, endIdx),
+        index: startIdx,
+        endIndex: endIdx,
+        currency,
+        amount
+      };
+      if (isRange) {
+        item.isRange = true;
+        item.rangeEndAmount = rangeEndAmount;
+        item.rangeSeparator = rangeSeparator;
+      }
+      matches.push(item);
     }
 
     return matches;

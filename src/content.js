@@ -173,7 +173,7 @@
     }
   }
 
-  function buildConversionDetails(sourceAmount, sourceCurrency) {
+  function buildConversionDetails(sourceAmount, sourceCurrency, rangeEndAmount, rangeSeparator) {
     const targetCurrency = getTargetCurrency();
     const rates = getRatesTable();
     const convertedValue = Parser.convertAmount(
@@ -191,12 +191,37 @@
         ? `1 ${targetCurrency} = ${unitRate.toFixed(2)} ${sourceCurrency}`
         : `1 ${sourceCurrency} = ${Parser.convertAmount(1, sourceCurrency, targetCurrency, rates).toFixed(2)} ${targetCurrency}`;
 
+    const hasRange = Number.isFinite(rangeEndAmount) && rangeEndAmount > 0;
+    if (hasRange) {
+      const endConverted = Parser.convertAmount(
+        rangeEndAmount,
+        sourceCurrency,
+        targetCurrency,
+        rates
+      );
+      const formattedEndTarget = Parser.formatCurrency(endConverted, targetCurrency);
+      const formattedEndSource = Parser.formatCurrency(rangeEndAmount, sourceCurrency);
+      const sep = rangeSeparator || ' – ';
+      return {
+        targetCurrency,
+        convertedValue,
+        targetDisplay: `${formattedTarget.display}${sep}${formattedEndTarget.display}`,
+        targetBadgeDisplay: `${formattedTarget.display} – ${formattedEndTarget.display}`,
+        targetExact: `${formattedTarget.exact} – ${formattedEndTarget.exact}`,
+        sourceFormatted: `${formattedSource.exact} – ${formattedEndSource.exact}`,
+        tooltipPrimary: `${formattedSource.exact} – ${formattedEndSource.exact} (${sourceCurrency}) = ${formattedTarget.exact} – ${formattedEndTarget.exact} ${targetCurrency}`,
+        rateLabel
+      };
+    }
+
     return {
       targetCurrency,
       convertedValue,
       targetDisplay: formattedTarget.display,
+      targetBadgeDisplay: formattedTarget.display,
       targetExact: formattedTarget.exact,
       sourceFormatted: formattedSource.exact,
+      tooltipPrimary: `${formattedSource.exact} (${sourceCurrency}) = ${formattedTarget.exact} ${targetCurrency}`,
       rateLabel
     };
   }
@@ -204,13 +229,17 @@
   /**
    * Single text-node wrapper creation & rendering
    */
-  function createPriceWrapper(rawText, amount, sourceCurrency) {
+  function createPriceWrapper(rawText, amount, sourceCurrency, rangeEndAmount, rangeSeparator) {
     const wrap = document.createElement('span');
     wrap.className = 'cl-price-wrap';
     wrap.dataset.clProcessed = '1';
     wrap.dataset.clRaw = rawText;
     wrap.dataset.clAmount = String(amount);
     wrap.dataset.clCurrency = sourceCurrency;
+    if (Number.isFinite(rangeEndAmount) && rangeEndAmount > 0) {
+      wrap.dataset.clRangeEnd = String(rangeEndAmount);
+      wrap.dataset.clRangeSep = rangeSeparator || ' – ';
+    }
 
     renderWrapperContent(wrap);
     return wrap;
@@ -219,6 +248,10 @@
   function renderWrapperContent(wrap) {
     const rawText = wrap.dataset.clRaw || '';
     const amount = Number.parseFloat(wrap.dataset.clAmount);
+    const rangeEndAmount = wrap.dataset.clRangeEnd
+      ? Number.parseFloat(wrap.dataset.clRangeEnd)
+      : NaN;
+    const rangeSeparator = wrap.dataset.clRangeSep || '';
     const sourceCurrency = wrap.dataset.clCurrency;
     const targetCurrency = getTargetCurrency();
 
@@ -233,11 +266,11 @@
       return;
     }
 
-    const info = buildConversionDetails(amount, sourceCurrency);
+    const info = buildConversionDetails(amount, sourceCurrency, rangeEndAmount, rangeSeparator);
     const mode = (state.settings && state.settings.displayMode) || 'badge';
 
     wrap.dataset.clActiveConversion = '1';
-    wrap.dataset.clTooltipPrimary = `${info.sourceFormatted} (${sourceCurrency}) = ${info.targetExact} ${targetCurrency}`;
+    wrap.dataset.clTooltipPrimary = info.tooltipPrimary;
     wrap.dataset.clTooltipSecondary = info.rateLabel;
 
     if (mode === 'replace') {
@@ -251,7 +284,7 @@
       const badge = document.createElement('span');
       badge.className = 'cl-price-badge';
       badge.dataset.clInjected = '1';
-      badge.textContent = info.targetDisplay;
+      badge.textContent = info.targetBadgeDisplay;
       wrap.appendChild(badge);
     }
   }
@@ -583,7 +616,7 @@
       }
 
       const visibleText = getVisibleTextWithoutSrOnly(el).replace(/\s+/g, ' ').trim();
-      if (!visibleText || visibleText.length < 2 || visibleText.length > 28) continue;
+      if (!visibleText || visibleText.length < 2 || visibleText.length > 40) continue;
       if (!Parser.mightContainCurrency(visibleText)) continue;
 
       // Skip if any single descendant text node already matches as a self-contained price
@@ -609,14 +642,18 @@
       const digitRef = findPrimaryDigitElement(el);
       cacheReferenceStyle(el, digitRef);
       el.dataset.clSplitKind = 'container';
-      attachSplitPriceBadge(el, m.amount, m.currency);
+      attachSplitPriceBadge(el, m.amount, m.currency, m.rangeEndAmount, m.rangeSeparator);
     }
   }
 
-  function attachSplitPriceBadge(anchorEl, amount, sourceCurrency) {
+  function attachSplitPriceBadge(anchorEl, amount, sourceCurrency, rangeEndAmount, rangeSeparator) {
     anchorEl.dataset.clSplitProcessed = '1';
     anchorEl.dataset.clAmount = String(amount);
     anchorEl.dataset.clCurrency = sourceCurrency;
+    if (Number.isFinite(rangeEndAmount) && rangeEndAmount > 0) {
+      anchorEl.dataset.clRangeEnd = String(rangeEndAmount);
+      anchorEl.dataset.clRangeSep = rangeSeparator || ' – ';
+    }
     renderSplitContainer(anchorEl);
   }
 
@@ -657,6 +694,10 @@
 
   function renderSplitContainer(anchorEl) {
     const amount = Number.parseFloat(anchorEl.dataset.clAmount);
+    const rangeEndAmount = anchorEl.dataset.clRangeEnd
+      ? Number.parseFloat(anchorEl.dataset.clRangeEnd)
+      : NaN;
+    const rangeSeparator = anchorEl.dataset.clRangeSep || '';
     const sourceCurrency = anchorEl.dataset.clCurrency;
     const targetCurrency = getTargetCurrency();
     const kind = anchorEl.dataset.clSplitKind || 'container';
@@ -668,9 +709,9 @@
       return;
     }
 
-    const info = buildConversionDetails(amount, sourceCurrency);
+    const info = buildConversionDetails(amount, sourceCurrency, rangeEndAmount, rangeSeparator);
     const mode = (state.settings && state.settings.displayMode) || 'badge';
-    const tooltipPrimary = `${info.sourceFormatted} (${sourceCurrency}) = ${info.targetExact} ${targetCurrency}`;
+    const tooltipPrimary = info.tooltipPrimary;
 
     anchorEl.dataset.clActiveConversion = '1';
     anchorEl.dataset.clTooltipPrimary = tooltipPrimary;
@@ -710,7 +751,7 @@
       applyCachedReferenceStyle(addon, anchorEl);
     } else {
       addon.className = 'cl-price-badge cl-split-addon';
-      addon.textContent = info.targetDisplay;
+      addon.textContent = info.targetBadgeDisplay;
     }
 
     if (kind === 'pair') {
@@ -757,7 +798,13 @@
         if (m.index > lastIdx) {
           fragment.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
         }
-        const wrapper = createPriceWrapper(m.raw, m.amount, m.currency);
+        const wrapper = createPriceWrapper(
+          m.raw,
+          m.amount,
+          m.currency,
+          m.rangeEndAmount,
+          m.rangeSeparator
+        );
         fragment.appendChild(wrapper);
         lastIdx = m.endIndex;
       }
@@ -862,6 +909,8 @@
         delete splitEl.dataset.clSplitKind;
         delete splitEl.dataset.clPairId;
         delete splitEl.dataset.clAmount;
+        delete splitEl.dataset.clRangeEnd;
+        delete splitEl.dataset.clRangeSep;
         delete splitEl.dataset.clCurrency;
         delete splitEl.dataset.clRefFontSize;
         delete splitEl.dataset.clRefFontWeight;
